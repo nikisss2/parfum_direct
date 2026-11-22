@@ -45,10 +45,6 @@ export const BatchCodeModal: React.FC<BatchCodeModalProps> = ({ isOpen, onClose 
 
         {/* Modal Header */}
         <div className="space-y-2 pr-8">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5A6B32]/10 text-[#5A6B32] text-[11px] font-medium tracking-wide">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>100% Гарантия подлинности</span>
-          </div>
           <h3 className="text-xl sm:text-2xl font-light text-zinc-950 tracking-tight">
             Как проверить оригинальность по батч-коду?
           </h3>

@@ -165,10 +165,6 @@ export const WhyCheaperPage: React.FC = () => {
         <div className="max-w-4xl mx-auto px-4 sm:px-6">
           <div className="p-8 sm:p-10 rounded-[32px] bg-zinc-950 text-white flex flex-col sm:flex-row items-center gap-6 justify-between shadow-xl">
             <div className="space-y-2 text-center sm:text-left">
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-amber-300">
-                <ShieldCheck className="w-4 h-4" />
-                Гарантия честности 100%
-              </div>
               <h3 className="text-xl sm:text-2xl font-light text-white">
                 Сомневаетесь? Проверьте батч-код
               </h3>

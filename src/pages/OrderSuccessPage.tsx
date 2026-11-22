@@ -71,11 +71,6 @@ ${order.items.map((it: any, idx: number) => `${idx + 1}. ${it.brand} ${it.name} 
           <CheckCircle2 className="w-8 h-8 stroke-[1.5]" />
         </div>
 
-        <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] font-normal uppercase tracking-wider">
-          <Check className="w-3.5 h-3.5 text-emerald-700" />
-          <span>Текст заказа скопирован в буфер обмена</span>
-        </div>
-
         <h1 className="text-2xl sm:text-4xl font-light text-zinc-950 tracking-tight">
           Заказ №{orderNumber || (order ? order.orderNumber : 'PD-84210')}
         </h1>

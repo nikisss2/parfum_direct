@@ -30,10 +30,7 @@ export const AboutPage: React.FC = () => {
       {/* Hero */}
       <section className="border-b border-zinc-100 py-12 sm:py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <span className="text-[11px] font-normal uppercase tracking-[0.18em] text-zinc-400">
-            О бутике
-          </span>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight mt-1 leading-tight">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
             Maison Arôme — селективная парфюмерия новой эпохи
           </h1>
           <p className="mt-3 text-xs sm:text-sm md:text-base text-zinc-500 max-w-2xl mx-auto leading-relaxed font-light text-delicate">
@@ -94,10 +91,7 @@ export const AboutPage: React.FC = () => {
         <div className="space-y-6 pt-4">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-3 border-b border-zinc-100">
             <div>
-              <span className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-                Реальные распаковки
-              </span>
-              <h2 className="text-xl sm:text-2xl font-light text-zinc-950 mt-0.5">
+              <h2 className="text-xl sm:text-2xl font-light text-zinc-950">
                 Фотоотчеты и отзывы клиентов
               </h2>
             </div>
@@ -185,10 +179,7 @@ export const DeliveryPage: React.FC = () => {
       {/* Hero */}
       <section className="border-b border-zinc-100 py-12 sm:py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <span className="text-[11px] font-normal uppercase tracking-[0.18em] text-zinc-400">
-            Сервис и логистика
-          </span>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight mt-1 leading-tight">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
             Доставка и оплата
           </h1>
           <p className="mt-3 text-xs sm:text-sm md:text-base text-zinc-500 max-w-xl mx-auto leading-relaxed font-light text-delicate">
@@ -227,10 +218,7 @@ export const DeliveryPage: React.FC = () => {
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
             <div>
-              <span className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-                Тарифы
-              </span>
-              <h2 className="text-xl sm:text-2xl font-light text-zinc-950 mt-0.5">
+              <h2 className="text-xl sm:text-2xl font-light text-zinc-950">
                 Службы доставки по России и СНГ
               </h2>
             </div>
@@ -315,10 +303,7 @@ export const HowToDecantPage: React.FC = () => {
       {/* Hero */}
       <section className="border-b border-zinc-100 py-12 sm:py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <span className="text-[11px] font-normal uppercase tracking-[0.18em] text-zinc-400">
-            Гид по распивам
-          </span>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight mt-1 leading-tight">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
             Как устроен распив парфюмерии
           </h1>
           <p className="mt-3 text-xs sm:text-sm md:text-base text-zinc-500 max-w-xl mx-auto leading-relaxed font-light text-delicate">
@@ -331,10 +316,7 @@ export const HowToDecantPage: React.FC = () => {
         {/* Volume Comparison Table */}
         <div className="space-y-6">
           <div className="text-center">
-            <span className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-              Выбор формата
-            </span>
-            <h2 className="text-xl sm:text-2xl font-light text-zinc-950 mt-0.5">
+            <h2 className="text-xl sm:text-2xl font-light text-zinc-950">
               Сравнение объёмов распива
             </h2>
           </div>
@@ -438,10 +420,7 @@ export const FAQPage: React.FC = () => {
       {/* Hero */}
       <section className="border-b border-zinc-100 py-12 sm:py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <span className="text-[11px] font-normal uppercase tracking-[0.18em] text-zinc-400">
-            Справочный центр
-          </span>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight mt-1 leading-tight">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
             Вопросы и ответы
           </h1>
           <p className="mt-3 text-xs sm:text-sm md:text-base text-zinc-500 max-w-xl mx-auto leading-relaxed font-light text-delicate">
@@ -476,10 +455,7 @@ export const ContactsPage: React.FC = () => {
       {/* Hero */}
       <section className="border-b border-zinc-100 py-12 sm:py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <span className="text-[11px] font-normal uppercase tracking-[0.18em] text-zinc-400">
-            Клиентский сервис
-          </span>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight mt-1 leading-tight">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
             Контакты
           </h1>
           <p className="mt-3 text-xs sm:text-sm md:text-base text-zinc-500 max-w-xl mx-auto leading-relaxed font-light text-delicate">

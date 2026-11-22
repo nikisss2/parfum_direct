@@ -127,9 +127,6 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
     <section className={`space-y-8 ${className}`}>
       {showTitle && (
         <div className="space-y-1.5 text-center sm:text-left">
-          <span className="text-[11px] font-normal uppercase tracking-[0.18em] text-zinc-400">
-            Справочник
-          </span>
           <h2 className="text-2xl sm:text-3xl font-light text-zinc-950 tracking-tight">
             Ответы на частые вопросы
           </h2>

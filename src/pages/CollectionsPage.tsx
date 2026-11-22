@@ -151,11 +151,6 @@ export const CollectionsPage: React.FC = () => {
       {/* Hero Header */}
       <section className="border-b border-zinc-100 py-12 sm:py-16 bg-gradient-to-b from-zinc-50/60 to-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 text-center space-y-3">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black text-white text-[10px] font-bold uppercase tracking-wider shadow-xs">
-            <Sparkles className="w-3 h-3 text-amber-300" />
-            <span>Гид по ароматам · Кураторские подборки</span>
-          </div>
-
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
             Особенные подборки ароматов
           </h1>

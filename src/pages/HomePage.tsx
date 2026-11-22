@@ -147,11 +147,6 @@ export const HomePage: React.FC = () => {
 
           {/* Center-Left Content */}
           <div className="max-w-2xl space-y-4 sm:space-y-6 my-auto pt-8 sm:pt-14">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/25 text-[11px] sm:text-xs text-white font-medium tracking-wide w-fit shadow-xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              <span>Оригинал 100% · Сертифицированный бутик</span>
-            </div>
-
             <h1 className="text-3xl sm:text-5xl md:text-6xl lg:text-7xl font-light text-white tracking-tight leading-[1.08]">
               44 730+ позиций. <br className="hidden sm:inline" />
               Парфюмерия и профессиональный уход
@@ -193,12 +188,9 @@ export const HomePage: React.FC = () => {
       {/* 2. CATEGORY SWITCHER (Clean white cards, zero white squares, no superscripts) */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="mb-6 pb-2.5 border-b border-zinc-200/70">
-          <h2 className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-            Коллекция
-          </h2>
-          <div className="text-xl sm:text-2xl font-light text-zinc-950 mt-0.5">
+          <h2 className="text-xl sm:text-2xl font-light text-zinc-950">
             Направления парфюмерии
-          </div>
+          </h2>
         </div>
 
         {/* 4 Clean Category Cards on Pure White (Zero visible image squares) */}
@@ -242,12 +234,9 @@ export const HomePage: React.FC = () => {
         <section className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="flex items-end justify-between mb-4 sm:mb-6 pb-2.5 border-b border-zinc-200/70">
             <div>
-              <h2 className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-                Бестселлеры
-              </h2>
-              <div className="text-xl sm:text-3xl font-light text-zinc-950 mt-0.5">
+              <h2 className="text-xl sm:text-3xl font-light text-zinc-950">
                 Ароматы, покорившие сердца
-              </div>
+              </h2>
             </div>
             <Link
               to="/catalog?filter=hits"
@@ -271,12 +260,9 @@ export const HomePage: React.FC = () => {
         <section className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="flex items-end justify-between gap-4 mb-4 sm:mb-6 pb-2.5 border-b border-zinc-200/70">
             <div>
-              <h2 className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-                Ольфакторные двойники
-              </h2>
-              <div className="text-xl sm:text-3xl font-light text-zinc-950 mt-0.5">
+              <h2 className="text-xl sm:text-3xl font-light text-zinc-950">
                 Арабские аналоги люксовых парфюмов
-              </div>
+              </h2>
               <p className="text-xs sm:text-sm text-zinc-500 font-light mt-1 max-w-2xl text-delicate">
                 Точные ольфакторные интерпретации Clive Christian, Parfums de Marly, Kilian, Creed и Louis Vuitton в оригинальном исполнении ведущих арабских домов
               </p>
@@ -303,12 +289,9 @@ export const HomePage: React.FC = () => {
         <section className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="flex items-end justify-between mb-4 sm:mb-6 pb-2.5 border-b border-zinc-200/70">
             <div>
-              <h2 className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-                Доступный люкс
-              </h2>
-              <div className="text-xl sm:text-3xl font-light text-zinc-950 mt-0.5">
+              <h2 className="text-xl sm:text-3xl font-light text-zinc-950">
                 Бюджетные хиты
-              </div>
+              </h2>
             </div>
             <Link
               to="/catalog?brands=French Avenue,Lacoste,Versace,Coach,Lattafa"
@@ -331,9 +314,6 @@ export const HomePage: React.FC = () => {
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="rounded-[28px] sm:rounded-[36px] md:rounded-[44px] bg-[#F7F7F9] border border-zinc-200/70 p-6 sm:p-12 lg:p-16">
           <div className="text-center max-w-xl mx-auto mb-8 sm:mb-12 space-y-1.5 sm:space-y-2">
-            <span className="text-[10px] sm:text-[11px] font-normal uppercase tracking-[0.2em] text-zinc-400">
-              Стандарты Maison Arôme
-            </span>
             <h2 className="text-2xl sm:text-4xl font-light text-zinc-950">
               Почему ценители выбирают нас?
             </h2>
@@ -419,9 +399,6 @@ export const HomePage: React.FC = () => {
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-center py-4 sm:py-6">
           <div className="lg:col-span-5 space-y-3 sm:space-y-4">
-            <span className="text-[10px] sm:text-[11px] font-normal uppercase tracking-[0.2em] text-zinc-400">
-              Философия осознанности
-            </span>
             <h2 className="text-2xl sm:text-4xl font-light text-zinc-950 leading-tight">
               Искусство <br />
               <span className="font-serif italic font-normal text-zinc-800">
@@ -455,12 +432,9 @@ export const HomePage: React.FC = () => {
         <section className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="flex items-end justify-between mb-4 sm:mb-6 pb-2.5 border-b border-zinc-200/70">
             <div>
-              <h2 className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-                Свежие поступления
-              </h2>
-              <div className="text-xl sm:text-3xl font-light text-zinc-950 mt-0.5">
+              <h2 className="text-xl sm:text-3xl font-light text-zinc-950">
                 Новинки сезона
-              </div>
+              </h2>
             </div>
             <Link
               to="/catalog?filter=new"
@@ -483,12 +457,9 @@ export const HomePage: React.FC = () => {
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5 sm:mb-8 pb-2.5 border-b border-zinc-200/70">
           <div>
-            <h2 className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-              Прозрачность
-            </h2>
-            <div className="text-xl sm:text-3xl font-light text-zinc-950 mt-0.5">
+            <h2 className="text-xl sm:text-3xl font-light text-zinc-950">
               Галерея собранных заказов
-            </div>
+            </h2>
             <p className="text-xs sm:text-sm text-zinc-500 mt-1 font-light text-delicate">
               Каждую позицию мы собираем вручную и отправляем фотоотчёт покупателю перед передачей курьеру.
             </p>
