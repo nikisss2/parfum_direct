@@ -16,6 +16,10 @@ import {
   fetchAdminUsers,
   fetchAdminOrders,
   adminAwardLoyaltyPointsApi,
+  fetchAdminPromocodes,
+  createAdminPromocode,
+  updateAdminPromocode,
+  deleteAdminPromocode,
   CatalogListItem,
 } from '../api/catalog';
 import {
@@ -25,6 +29,8 @@ import {
   Perfume,
   OrderStatus,
   VolumeOption,
+  PromoCode,
+  PromoCodeType,
 } from '../types';
 import {
   Lock,
@@ -65,6 +71,12 @@ import {
   Sparkles,
   CheckSquare,
   Square,
+  Tag,
+  Copy,
+  Calendar,
+  ToggleLeft,
+  ToggleRight,
+  CheckCheck,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 
@@ -78,7 +90,39 @@ export const AdminPage: React.FC = () => {
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'users' | 'edit' | 'create'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'users' | 'promocodes' | 'edit' | 'create'>('orders');
+
+  // Promocodes Management state
+  const [adminPromocodes, setAdminPromocodes] = useState<PromoCode[]>([]);
+  const [isPromocodesLoading, setIsPromocodesLoading] = useState(false);
+  const [promocodeSearch, setPromocodeSearch] = useState('');
+  const [promocodeFilter, setPromocodeFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [promoActionLoadingId, setPromoActionLoadingId] = useState<string | null>(null);
+
+  // New Promocode Form state (default: fixed sum in ₽)
+  const [newPromoCode, setNewPromoCode] = useState<{
+    code: string;
+    type: PromoCodeType;
+    value: number | '';
+    minOrderAmount: number | '';
+    maxDiscountAmount: number | '';
+    usageLimit: number | '';
+    expiresAt: string;
+    description: string;
+    isActive: boolean;
+  }>({
+    code: '',
+    type: 'fixed',
+    value: '',
+    minOrderAmount: '',
+    maxDiscountAmount: '',
+    usageLimit: '',
+    expiresAt: '',
+    description: '',
+    isActive: true,
+  });
+  const [isCreatingPromo, setIsCreatingPromo] = useState(false);
 
   // SQLite Database Users & Analytics state
   const [adminUsers, setAdminUsers] = useState<Array<{
@@ -242,6 +286,151 @@ export const AdminPage: React.FC = () => {
     setAuthed(true);
   };
 
+  const loadAdminPromocodes = async (activeToken?: string) => {
+    const t = activeToken || token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+    if (!t) return;
+    setIsPromocodesLoading(true);
+    try {
+      const res = await fetchAdminPromocodes(t);
+      if (res.ok && Array.isArray(res.promocodes)) {
+        setAdminPromocodes(res.promocodes);
+      }
+    } catch (err) {
+      console.error('Failed to load promocodes:', err);
+    } finally {
+      setIsPromocodesLoading(false);
+    }
+  };
+
+  const handleCopyCode = (code: string) => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 2000);
+      showToast('Скопировано', `Промокод ${code} скопирован в буфер обмена`, 'info');
+    }
+  };
+
+  const generateRandomPromoCode = (amount?: number) => {
+    const prefixes = ['MAISON', 'AROME', 'LUXE', 'VIP', 'GIFT', 'SPRING', 'SPECIAL'];
+    const prefix = prefixes[Math.floor(Math.random() * prefixes.length)];
+    const val = amount || (typeof newPromoCode.value === 'number' && newPromoCode.value > 0 ? newPromoCode.value : 1000);
+    const code = `${prefix}${val}`;
+    setNewPromoCode(prev => ({
+      ...prev,
+      code,
+      value: prev.value === '' ? val : prev.value,
+    }));
+  };
+
+  const handleCreatePromocode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = newPromoCode.code.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanCode) {
+      showToast('Ошибка', 'Введите код промокода', 'error');
+      return;
+    }
+
+    const val = Number(newPromoCode.value);
+    if (!val || val <= 0) {
+      showToast('Ошибка', 'Укажите положительную сумму скидки', 'error');
+      return;
+    }
+
+    if (newPromoCode.type === 'percent' && val > 100) {
+      showToast('Ошибка', 'Процент скидки не может превышать 100%', 'error');
+      return;
+    }
+
+    const activeToken = token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+    if (!activeToken) {
+      showToast('Ошибка', 'Не авторизован как администратор', 'error');
+      return;
+    }
+
+    setIsCreatingPromo(true);
+    try {
+      const res = await createAdminPromocode(activeToken, {
+        code: cleanCode,
+        type: newPromoCode.type,
+        value: val,
+        minOrderAmount: newPromoCode.minOrderAmount === '' ? 0 : Number(newPromoCode.minOrderAmount),
+        maxDiscountAmount: newPromoCode.maxDiscountAmount === '' ? null : Number(newPromoCode.maxDiscountAmount),
+        usageLimit: newPromoCode.usageLimit === '' ? null : Number(newPromoCode.usageLimit),
+        expiresAt: newPromoCode.expiresAt.trim() ? newPromoCode.expiresAt.trim() : null,
+        description: newPromoCode.description.trim() ? newPromoCode.description.trim() : null,
+        isActive: newPromoCode.isActive,
+      });
+
+      if (res.ok && res.promocode) {
+        showToast(
+          'Промокод создан!',
+          `Промокод ${res.promocode.code} (${res.promocode.type === 'fixed' ? `${res.promocode.value.toLocaleString('ru-RU')} ₽` : `${res.promocode.value}%`}) успешно добавлен`,
+          'success'
+        );
+        setAdminPromocodes(prev => [res.promocode, ...prev.filter(p => p.id !== res.promocode.id)]);
+        setNewPromoCode({
+          code: '',
+          type: 'fixed',
+          value: '',
+          minOrderAmount: '',
+          maxDiscountAmount: '',
+          usageLimit: '',
+          expiresAt: '',
+          description: '',
+          isActive: true,
+        });
+      } else {
+        showToast('Ошибка', 'Не удалось сохранить промокод', 'error');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Не удалось создать промокод (возможно, такой код уже существует)';
+      showToast('Ошибка сохранения', msg, 'error');
+    } finally {
+      setIsCreatingPromo(false);
+    }
+  };
+
+  const handleTogglePromoActive = async (promo: PromoCode) => {
+    const activeToken = token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+    if (!activeToken) return;
+
+    const nextState = !promo.isActive;
+    setPromoActionLoadingId(promo.id);
+    try {
+      const res = await updateAdminPromocode(activeToken, promo.id, { isActive: nextState });
+      if (res.ok && res.promocode) {
+        setAdminPromocodes(prev => prev.map(p => (p.id === promo.id ? res.promocode : p)));
+        showToast('Статус изменен', `Промокод ${promo.code} ${nextState ? 'активирован' : 'приостановлен'}`, 'info');
+      }
+    } catch (err: any) {
+      showToast('Ошибка', err?.message || 'Не удалось изменить статус промокода', 'error');
+    } finally {
+      setPromoActionLoadingId(null);
+    }
+  };
+
+  const handleDeletePromocode = async (promo: PromoCode) => {
+    const confirmed = window.confirm(`Вы действительно хотите удалить промокод «${promo.code}»? Это действие необратимо.`);
+    if (!confirmed) return;
+
+    const activeToken = token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+    if (!activeToken) return;
+
+    setPromoActionLoadingId(promo.id);
+    try {
+      const res = await deleteAdminPromocode(activeToken, promo.id);
+      if (res.ok) {
+        setAdminPromocodes(prev => prev.filter(p => p.id !== promo.id));
+        showToast('Удалено', `Промокод ${promo.code} удален`, 'info');
+      }
+    } catch (err: any) {
+      showToast('Ошибка', err?.message || 'Не удалось удалить промокод', 'error');
+    } finally {
+      setPromoActionLoadingId(null);
+    }
+  };
+
   const loadAdminData = async (activeToken: string) => {
     try {
       const statsRes = await fetchAdminStats(activeToken);
@@ -250,6 +439,9 @@ export const AdminPage: React.FC = () => {
     try {
       const usersRes = await fetchAdminUsers(activeToken);
       if (usersRes.ok && usersRes.users) setAdminUsers(usersRes.users);
+    } catch {}
+    try {
+      await loadAdminPromocodes(activeToken);
     } catch {}
   };
 
@@ -970,6 +1162,20 @@ export const AdminPage: React.FC = () => {
         >
           <Users className="w-4 h-4" />
           <span>База пользователей ({adminUsers.length})</span>
+        </button>
+        <button
+          onClick={() => {
+            setActiveTab('promocodes');
+            loadAdminPromocodes();
+          }}
+          className={`pb-3 px-4 flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${
+            activeTab === 'promocodes'
+              ? 'border-black text-black'
+              : 'border-transparent text-zinc-500 hover:text-black'
+          }`}
+        >
+          <Tag className="w-4 h-4" />
+          <span>Промокоды ({adminPromocodes.length})</span>
         </button>
         <button
           onClick={() => setActiveTab('edit')}
@@ -1782,6 +1988,683 @@ export const AdminPage: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Tab: Promocodes Management */}
+      {activeTab === 'promocodes' && (
+        <div className="space-y-6">
+          {/* Header & Stats Banner */}
+          <div className="p-6 rounded-3xl border border-zinc-200/70 bg-white space-y-5 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-medium text-zinc-950 tracking-tight flex items-center gap-2">
+                  <Tag className="w-5 h-5 text-zinc-900" />
+                  Управление промокодами
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-light">
+                  Создание промокодов на определенную фиксированную сумму или процент от чека, лимиты и сроки действия.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const activeToken = token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+                    loadAdminPromocodes(activeToken);
+                    showToast('Обновлено', 'Список промокодов обновлен', 'info');
+                  }}
+                  className="px-4 py-2 border border-zinc-200 hover:border-black rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isPromocodesLoading ? 'animate-spin' : ''}`} />
+                  <span>Обновить</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick KPI Counters */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-zinc-100">
+              <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200/60">
+                <p className="text-[10px] uppercase font-semibold text-zinc-500 tracking-wider">Всего кодов</p>
+                <p className="text-lg font-bold text-zinc-950 mt-0.5">{adminPromocodes.length}</p>
+              </div>
+              <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200/60">
+                <p className="text-[10px] uppercase font-semibold text-emerald-700 tracking-wider">Активны</p>
+                <p className="text-lg font-bold text-emerald-700 mt-0.5">
+                  {adminPromocodes.filter(p => p.isActive).length}
+                </p>
+              </div>
+              <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200/60">
+                <p className="text-[10px] uppercase font-semibold text-zinc-600 tracking-wider">Фикс. сумма (₽)</p>
+                <p className="text-lg font-bold text-zinc-950 mt-0.5">
+                  {adminPromocodes.filter(p => p.type === 'fixed').length}
+                </p>
+              </div>
+              <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200/60">
+                <p className="text-[10px] uppercase font-semibold text-zinc-600 tracking-wider">Использований</p>
+                <p className="text-lg font-bold text-zinc-950 mt-0.5">
+                  {adminPromocodes.reduce((acc, p) => acc + (p.usedCount || 0), 0)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Form: Create New Promocode */}
+          <div className="p-6 rounded-3xl border border-zinc-200/70 bg-white shadow-xs space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-950 tracking-tight flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-zinc-900" />
+                  Создать новый промокод
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5 font-light">
+                  По умолчанию настроен на фиксированную сумму скидки в рублях.
+                </p>
+              </div>
+
+              {/* Discount Type Selector */}
+              <div className="inline-flex p-1 bg-zinc-100 rounded-full border border-zinc-200 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setNewPromoCode(prev => ({ ...prev, type: 'fixed' }))}
+                  className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
+                    newPromoCode.type === 'fixed'
+                      ? 'bg-black text-white shadow-xs'
+                      : 'text-zinc-600 hover:text-black'
+                  }`}
+                >
+                  Фиксированная сумма (₽)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewPromoCode(prev => ({ ...prev, type: 'percent' }))}
+                  className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
+                    newPromoCode.type === 'percent'
+                      ? 'bg-black text-white shadow-xs'
+                      : 'text-zinc-600 hover:text-black'
+                  }`}
+                >
+                  Процент (%)
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreatePromocode} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {/* Promo Code Input */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-900">
+                      Код промокода <span className="text-red-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => generateRandomPromoCode()}
+                      className="text-[11px] text-zinc-500 hover:text-black font-medium transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <Sparkles className="w-3 h-3 text-amber-500" />
+                      Сгенерировать код
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Например: MAISON1000"
+                    value={newPromoCode.code}
+                    onChange={e =>
+                      setNewPromoCode(prev => ({
+                        ...prev,
+                        code: e.target.value.toUpperCase().replace(/\s+/g, ''),
+                      }))
+                    }
+                    className="w-full px-4 py-2.5 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs font-mono font-semibold tracking-wider text-zinc-900 outline-none focus:border-black focus:bg-white transition-all uppercase placeholder:normal-case placeholder:font-sans placeholder:font-normal placeholder:text-zinc-400"
+                  />
+                  <p className="text-[11px] text-zinc-400 font-light">
+                    Автоматически переводится в верхний регистр. Буквы латиницы и цифры.
+                  </p>
+                </div>
+
+                {/* Promo Value Input */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-900">
+                    {newPromoCode.type === 'fixed' ? 'Сумма скидки в рублях (₽)' : 'Размер скидки в процентах (%)'}{' '}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={newPromoCode.type === 'percent' ? 100 : 1000000}
+                      step={newPromoCode.type === 'percent' ? 1 : 50}
+                      placeholder={newPromoCode.type === 'fixed' ? '1000' : '15'}
+                      value={newPromoCode.value}
+                      onChange={e =>
+                        setNewPromoCode(prev => ({
+                          ...prev,
+                          value: e.target.value === '' ? '' : Number(e.target.value),
+                        }))
+                      }
+                      className="w-full pl-4 pr-10 py-2.5 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs font-semibold text-zinc-900 outline-none focus:border-black focus:bg-white transition-all"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400">
+                      {newPromoCode.type === 'fixed' ? '₽' : '%'}
+                    </span>
+                  </div>
+
+                  {/* Quick Presets */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[10px] text-zinc-400 font-medium mr-1">Быстрый выбор:</span>
+                    {newPromoCode.type === 'fixed'
+                      ? [500, 1000, 1500, 2000, 3000, 5000].map(val => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => {
+                              setNewPromoCode(prev => ({
+                                ...prev,
+                                value: val,
+                                code: prev.code ? prev.code : `MAISON${val}`,
+                              }));
+                            }}
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                              newPromoCode.value === val
+                                ? 'bg-zinc-950 text-white border-zinc-950'
+                                : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400'
+                            }`}
+                          >
+                            {val.toLocaleString('ru-RU')} ₽
+                          </button>
+                        ))
+                      : [5, 10, 15, 20, 25].map(pct => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => {
+                              setNewPromoCode(prev => ({
+                                ...prev,
+                                value: pct,
+                                code: prev.code ? prev.code : `SALE${pct}`,
+                              }));
+                            }}
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                              newPromoCode.value === pct
+                                ? 'bg-zinc-950 text-white border-zinc-950'
+                                : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Secondary Options */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+                {/* Min Order Amount */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-800">
+                    Мин. сумма заказа (₽)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100}
+                    placeholder="0 (без ограничений)"
+                    value={newPromoCode.minOrderAmount}
+                    onChange={e =>
+                      setNewPromoCode(prev => ({
+                        ...prev,
+                        minOrderAmount: e.target.value === '' ? '' : Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3.5 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-all placeholder:text-zinc-400"
+                  />
+                  <p className="text-[10px] text-zinc-400">Минимальный чек корзины</p>
+                </div>
+
+                {/* Usage Limit */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-800">
+                    Лимит активаций
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="Безлимитно"
+                    value={newPromoCode.usageLimit}
+                    onChange={e =>
+                      setNewPromoCode(prev => ({
+                        ...prev,
+                        usageLimit: e.target.value === '' ? '' : Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3.5 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-all placeholder:text-zinc-400"
+                  />
+                  <p className="text-[10px] text-zinc-400">Всего использований</p>
+                </div>
+
+                {/* Max Discount (for percent) */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-800">
+                    Макс. скидка (₽)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={100}
+                    placeholder="Не ограничена"
+                    value={newPromoCode.maxDiscountAmount}
+                    onChange={e =>
+                      setNewPromoCode(prev => ({
+                        ...prev,
+                        maxDiscountAmount: e.target.value === '' ? '' : Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3.5 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-all placeholder:text-zinc-400"
+                  />
+                  <p className="text-[10px] text-zinc-400">Потолок суммы скидки</p>
+                </div>
+
+                {/* Expiration Date */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-800">
+                    Действует до
+                  </label>
+                  <input
+                    type="date"
+                    value={newPromoCode.expiresAt}
+                    onChange={e => setNewPromoCode(prev => ({ ...prev, expiresAt: e.target.value }))}
+                    className="w-full px-3.5 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-all"
+                  />
+                  <p className="text-[10px] text-zinc-400">Бессрочно (если пусто)</p>
+                </div>
+              </div>
+
+              {/* Description & Status */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+                <div className="md:col-span-2 space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-800">
+                    Назначение / Описание промокода
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Например: Скидка 1 000 ₽ на заказ от 5 000 ₽ для подписчиков Telegram"
+                    value={newPromoCode.description}
+                    onChange={e => setNewPromoCode(prev => ({ ...prev, description: e.target.value }))}
+                    className="w-full px-3.5 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-all placeholder:text-zinc-400"
+                  />
+                </div>
+
+                <div className="flex items-end">
+                  <label className="flex items-center gap-2.5 text-xs text-zinc-800 cursor-pointer select-none py-2">
+                    <input
+                      type="checkbox"
+                      checked={newPromoCode.isActive}
+                      onChange={e => setNewPromoCode(prev => ({ ...prev, isActive: e.target.checked }))}
+                      className="w-4 h-4 rounded border-zinc-300 text-black focus:ring-black cursor-pointer"
+                    />
+                    <span className="font-medium">Активировать сразу</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Submit Button */}
+              <div className="flex justify-end pt-2 border-t border-zinc-100">
+                <button
+                  type="submit"
+                  disabled={isCreatingPromo}
+                  className="px-6 py-2.5 rounded-full bg-black text-white hover:bg-zinc-800 text-xs font-medium flex items-center gap-2 transition-all shadow-xs active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isCreatingPromo ? 'Создание...' : 'Создать промокод'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Promocodes List Table */}
+          <div className="p-6 rounded-3xl border border-zinc-200/70 bg-white space-y-5 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-950 tracking-tight">
+                  Список промокодов ({adminPromocodes.length})
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5 font-light">
+                  Действующие и архивные купоны с возможностью включения, выключения и удаления.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Search */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={promocodeSearch}
+                    onChange={e => setPromocodeSearch(e.target.value)}
+                    placeholder="Поиск по коду или описанию..."
+                    className="pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-full outline-none focus:border-zinc-400 bg-zinc-50/50 font-light transition-colors w-48 sm:w-64"
+                  />
+                </div>
+
+                {/* Filter */}
+                <div className="inline-flex p-0.5 bg-zinc-100 rounded-full border border-zinc-200 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setPromocodeFilter('all')}
+                    className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
+                      promocodeFilter === 'all' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-950'
+                    }`}
+                  >
+                    Все
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPromocodeFilter('active')}
+                    className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
+                      promocodeFilter === 'active' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-950'
+                    }`}
+                  >
+                    Активные
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPromocodeFilter('inactive')}
+                    className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
+                      promocodeFilter === 'inactive' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-950'
+                    }`}
+                  >
+                    Отключенные
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* List Table Content */}
+            {(() => {
+              const filtered = adminPromocodes.filter(p => {
+                if (promocodeFilter === 'active' && !p.isActive) return false;
+                if (promocodeFilter === 'inactive' && p.isActive) return false;
+                if (promocodeSearch.trim()) {
+                  const q = promocodeSearch.toLowerCase().trim();
+                  const matchCode = p.code.toLowerCase().includes(q);
+                  const matchDesc = (p.description || '').toLowerCase().includes(q);
+                  return matchCode || matchDesc;
+                }
+                return true;
+              });
+
+              if (filtered.length === 0) {
+                return (
+                  <div className="py-12 px-4 text-center rounded-2xl bg-zinc-50/60 border border-dashed border-zinc-200 space-y-2">
+                    <div className="w-10 h-10 rounded-full bg-zinc-100 flex items-center justify-center mx-auto text-zinc-400">
+                      <Tag className="w-5 h-5" />
+                    </div>
+                    <p className="text-xs font-semibold text-zinc-900">
+                      {adminPromocodes.length === 0 ? 'Промокодов пока нет' : 'Промокоды по заданным условиям не найдены'}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 font-light max-w-sm mx-auto">
+                      {adminPromocodes.length === 0
+                        ? 'Создайте первый промокод в форме выше, чтобы давать покупателям фиксированные скидки.'
+                        : 'Попробуйте сбросить фильтры или изменить поисковый запрос.'}
+                    </p>
+                    {promocodeSearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromocodeSearch('');
+                          setPromocodeFilter('all');
+                        }}
+                        className="mt-2 px-3.5 py-1.5 bg-white border border-zinc-200 hover:border-black rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        Сбросить фильтры
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-3">
+                  {/* Desktop Table View */}
+                  <div className="hidden md:block overflow-x-auto rounded-2xl border border-zinc-200/80">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-zinc-50/80 border-b border-zinc-200/80 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                        <tr>
+                          <th className="py-3 px-4">Код промокода</th>
+                          <th className="py-3 px-4">Скидка</th>
+                          <th className="py-3 px-4">Мин. заказ</th>
+                          <th className="py-3 px-4">Использований</th>
+                          <th className="py-3 px-4">Срок действия</th>
+                          <th className="py-3 px-4 text-center">Статус</th>
+                          <th className="py-3 px-4 text-right">Действия</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {filtered.map(promo => {
+                          const isExpired = promo.expiresAt && new Date(promo.expiresAt) < new Date();
+                          return (
+                            <tr key={promo.id} className="hover:bg-zinc-50/60 transition-colors">
+                              {/* Code */}
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono font-bold tracking-wider text-zinc-950 bg-zinc-100 px-2.5 py-1 rounded-lg border border-zinc-200 text-xs">
+                                    {promo.code}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyCode(promo.code)}
+                                    title="Скопировать промокод"
+                                    className="p-1 text-zinc-400 hover:text-zinc-900 transition-colors cursor-pointer"
+                                  >
+                                    {copiedCode === promo.code ? (
+                                      <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                                {promo.description && (
+                                  <p className="text-[11px] text-zinc-500 font-light mt-1 max-w-xs truncate">
+                                    {promo.description}
+                                  </p>
+                                )}
+                              </td>
+
+                              {/* Discount */}
+                              <td className="py-3 px-4 font-semibold text-zinc-950 whitespace-nowrap">
+                                {promo.type === 'fixed' ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60">
+                                    -{promo.value.toLocaleString('ru-RU')} ₽
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200/60">
+                                    -{promo.value}%
+                                  </span>
+                                )}
+                              </td>
+
+                              {/* Min Order */}
+                              <td className="py-3 px-4 text-zinc-600 whitespace-nowrap">
+                                {promo.minOrderAmount > 0 ? (
+                                  <span>от {promo.minOrderAmount.toLocaleString('ru-RU')} ₽</span>
+                                ) : (
+                                  <span className="text-zinc-400 font-light">Любая сумма</span>
+                                )}
+                              </td>
+
+                              {/* Usage */}
+                              <td className="py-3 px-4 text-zinc-600 whitespace-nowrap">
+                                <span className="font-medium text-zinc-950">{promo.usedCount || 0}</span>
+                                {promo.usageLimit !== null && promo.usageLimit !== undefined ? (
+                                  <span className="text-zinc-400"> / {promo.usageLimit}</span>
+                                ) : (
+                                  <span className="text-zinc-400 font-light"> (безлимит)</span>
+                                )}
+                              </td>
+
+                              {/* Expiration */}
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {promo.expiresAt ? (
+                                  <span className={isExpired ? 'text-red-600 font-medium' : 'text-zinc-600'}>
+                                    до {new Date(promo.expiresAt).toLocaleDateString('ru-RU')}
+                                    {isExpired && ' (истек)'}
+                                  </span>
+                                ) : (
+                                  <span className="text-zinc-400 font-light">Бессрочно</span>
+                                )}
+                              </td>
+
+                              {/* Status Toggle */}
+                              <td className="py-3 px-4 text-center whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  disabled={promoActionLoadingId === promo.id}
+                                  onClick={() => handleTogglePromoActive(promo)}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium transition-all cursor-pointer ${
+                                    promo.isActive
+                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100'
+                                      : 'bg-zinc-100 text-zinc-500 border border-zinc-200 hover:bg-zinc-200'
+                                  }`}
+                                >
+                                  {promo.isActive ? (
+                                    <>
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                      <span>Активен</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
+                                      <span>Отключен</span>
+                                    </>
+                                  )}
+                                </button>
+                              </td>
+
+                              {/* Actions */}
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  disabled={promoActionLoadingId === promo.id}
+                                  onClick={() => handleDeletePromocode(promo)}
+                                  title="Удалить промокод"
+                                  className="p-1.5 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Cards View */}
+                  <div className="md:hidden space-y-3">
+                    {filtered.map(promo => {
+                      const isExpired = promo.expiresAt && new Date(promo.expiresAt) < new Date();
+                      return (
+                        <div
+                          key={promo.id}
+                          className="p-4 rounded-2xl border border-zinc-200/80 bg-zinc-50/50 space-y-3"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold tracking-wider text-zinc-950 bg-white px-2.5 py-1 rounded-lg border border-zinc-200 text-xs">
+                                {promo.code}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyCode(promo.code)}
+                                className="p-1 text-zinc-400 hover:text-zinc-900 transition-colors"
+                              >
+                                {copiedCode === promo.code ? (
+                                  <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={promoActionLoadingId === promo.id}
+                              onClick={() => handleTogglePromoActive(promo)}
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium transition-colors ${
+                                promo.isActive
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-zinc-200 text-zinc-600'
+                              }`}
+                            >
+                              {promo.isActive ? 'Активен' : 'Отключен'}
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-zinc-500 font-light">Размер скидки:</span>
+                            <span className="font-semibold text-zinc-950">
+                              {promo.type === 'fixed'
+                                ? `-${promo.value.toLocaleString('ru-RU')} ₽`
+                                : `-${promo.value}%`}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-zinc-500 font-light">Мин. заказ:</span>
+                            <span className="text-zinc-700">
+                              {promo.minOrderAmount > 0
+                                ? `от ${promo.minOrderAmount.toLocaleString('ru-RU')} ₽`
+                                : 'Любая сумма'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-zinc-500 font-light">Использовано:</span>
+                            <span className="text-zinc-700">
+                              {promo.usedCount || 0}
+                              {promo.usageLimit !== null && promo.usageLimit !== undefined
+                                ? ` / ${promo.usageLimit}`
+                                : ' (безлимит)'}
+                            </span>
+                          </div>
+
+                          {promo.expiresAt && (
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-zinc-500 font-light">Срок:</span>
+                              <span className={isExpired ? 'text-red-600 font-medium' : 'text-zinc-700'}>
+                                до {new Date(promo.expiresAt).toLocaleDateString('ru-RU')}
+                              </span>
+                            </div>
+                          )}
+
+                          {promo.description && (
+                            <p className="text-[11px] text-zinc-500 font-light pt-1 border-t border-zinc-200/60">
+                              {promo.description}
+                            </p>
+                          )}
+
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              disabled={promoActionLoadingId === promo.id}
+                              onClick={() => handleDeletePromocode(promo)}
+                              className="text-xs text-red-600 hover:text-red-700 font-medium flex items-center gap-1 p-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Удалить</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 

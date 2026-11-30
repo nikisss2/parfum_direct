@@ -127,11 +127,55 @@ sqlite.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_bonus_trans_card ON bonus_transactions(card_id);
+
+  CREATE TABLE IF NOT EXISTS promocodes (
+    id TEXT PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL COLLATE NOCASE,
+    type TEXT NOT NULL DEFAULT 'fixed',
+    value INTEGER NOT NULL,
+    min_order_amount INTEGER NOT NULL DEFAULT 0,
+    max_discount_amount INTEGER,
+    usage_limit INTEGER,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    starts_at TEXT,
+    expires_at TEXT,
+    description TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_promocodes_code ON promocodes(code);
+  CREATE INDEX IF NOT EXISTS idx_promocodes_active ON promocodes(is_active);
 `);
 
 try {
   sqlite.exec("ALTER TABLE users ADD COLUMN cart_json TEXT DEFAULT '[]'");
 } catch {}
+
+try {
+  sqlite.exec("ALTER TABLE orders ADD COLUMN promo_code TEXT");
+} catch {}
+
+try {
+  const promoCountRow = sqlite.prepare('SELECT COUNT(*) as count FROM promocodes').get() as { count: number };
+  if (promoCountRow && promoCountRow.count === 0) {
+    const insertPromo = sqlite.prepare(`
+      INSERT INTO promocodes (
+        id, code, type, value, min_order_amount, max_discount_amount,
+        usage_limit, used_count, is_active, starts_at, expires_at, description,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const now = new Date().toISOString();
+    insertPromo.run('promo_arome1000', 'AROME1000', 'fixed', 1000, 5000, null, null, 0, 1, null, null, 'Скидка 1 000 ₽ на заказ от 5 000 ₽', now, now);
+    insertPromo.run('promo_arome500', 'AROME500', 'fixed', 500, 2500, null, null, 0, 1, null, null, 'Скидка 500 ₽ на заказ от 2 500 ₽', now, now);
+    insertPromo.run('promo_welcome', 'WELCOME', 'percent', 15, 0, null, null, 0, 1, null, null, 'Приветственная скидка 15%', now, now);
+    insertPromo.run('promo_parfum10', 'PARFUM10', 'percent', 10, 0, null, null, 0, 1, null, null, 'Скидка 10% на весь заказ', now, now);
+  }
+} catch (e) {
+  console.warn('Ошибка инициализации промокодов:', e);
+}
 
 export interface DbUser {
   id: string;
@@ -185,6 +229,7 @@ export interface DbOrder {
   tracking_number: string | null;
   items_json: string;
   recipient_json: string;
+  promo_code?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -518,6 +563,7 @@ export function createOrderInDb(data: {
   items: any[];
   totalAmount: number;
   discount: number;
+  promoCode?: string | null;
   deliveryMethod: string;
   deliveryPrice: number;
   paymentMethod: string;
@@ -544,8 +590,8 @@ export function createOrderInDb(data: {
       id, order_number, user_id, customer_name, customer_phone, customer_email,
       total_amount, discount, delivery_method, delivery_price, payment_method,
       is_paid, paid_at, status, status_label, tracking_number,
-      items_json, recipient_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      items_json, recipient_json, promo_code, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   stmt.run(
@@ -567,9 +613,14 @@ export function createOrderInDb(data: {
     null,
     JSON.stringify(data.items || []),
     JSON.stringify(data.recipient || {}),
+    data.promoCode ? data.promoCode.trim().toUpperCase() : null,
     now,
     now
   );
+
+  if (data.promoCode) {
+    incrementPromocodeUsage(data.promoCode);
+  }
 
   return formatOrderRow(
     sqlite.prepare('SELECT * FROM orders WHERE id = ?').get(id) as unknown as DbOrder
@@ -595,6 +646,7 @@ function formatOrderRow(row: DbOrder): any {
     items,
     totalAmount: row.total_amount,
     discount: row.discount,
+    promoCode: (row as any).promo_code || null,
     deliveryMethod: row.delivery_method,
     deliveryPrice: row.delivery_price,
     paymentMethod: row.payment_method,
@@ -1221,6 +1273,334 @@ export function deleteUserAccountInDb(userId: string): { success: boolean; messa
       success: true,
       message: 'Аккаунт и все персональные данные полностью удалены из базы данных.',
     };
+  }
+}
+
+// ============================================================================
+// ПРОМОКОДЫ: CRUD, ВАЛИДАЦИЯ, ФИКСИРОВАННЫЕ И ПРОЦЕНТНЫЕ СКИДКИ
+// ============================================================================
+
+export interface DbPromocode {
+  id: string;
+  code: string;
+  type: 'fixed' | 'percent';
+  value: number;
+  min_order_amount: number;
+  max_discount_amount: number | null;
+  usage_limit: number | null;
+  used_count: number;
+  is_active: number;
+  starts_at: string | null;
+  expires_at: string | null;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClientPromocode {
+  id: string;
+  code: string;
+  type: 'fixed' | 'percent';
+  value: number;
+  minOrderAmount: number;
+  maxDiscountAmount: number | null;
+  usageLimit: number | null;
+  usedCount: number;
+  isActive: boolean;
+  startsAt: string | null;
+  expiresAt: string | null;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function formatPromocodeRow(row: DbPromocode): ClientPromocode {
+  return {
+    id: row.id,
+    code: row.code.toUpperCase(),
+    type: (row.type === 'percent' ? 'percent' : 'fixed') as 'fixed' | 'percent',
+    value: Number(row.value),
+    minOrderAmount: Number(row.min_order_amount || 0),
+    maxDiscountAmount: row.max_discount_amount !== null && row.max_discount_amount !== undefined ? Number(row.max_discount_amount) : null,
+    usageLimit: row.usage_limit !== null && row.usage_limit !== undefined ? Number(row.usage_limit) : null,
+    usedCount: Number(row.used_count || 0),
+    isActive: Boolean(row.is_active),
+    startsAt: row.starts_at || null,
+    expiresAt: row.expires_at || null,
+    description: row.description || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function getAllPromocodes(includeInactive: boolean = true): ClientPromocode[] {
+  const query = includeInactive
+    ? 'SELECT * FROM promocodes ORDER BY created_at DESC'
+    : 'SELECT * FROM promocodes WHERE is_active = 1 ORDER BY created_at DESC';
+  const rows = sqlite.prepare(query).all() as unknown as DbPromocode[];
+  return rows.map(formatPromocodeRow);
+}
+
+export function getPromocodeById(id: string): ClientPromocode | null {
+  const row = sqlite.prepare('SELECT * FROM promocodes WHERE id = ?').get(id) as unknown as DbPromocode | undefined;
+  return row ? formatPromocodeRow(row) : null;
+}
+
+export function getPromocodeByCode(code: string): ClientPromocode | null {
+  const clean = (code || '').trim();
+  if (!clean) return null;
+  const row = sqlite.prepare('SELECT * FROM promocodes WHERE code = ? COLLATE NOCASE').get(clean) as unknown as DbPromocode | undefined;
+  return row ? formatPromocodeRow(row) : null;
+}
+
+export function createPromocode(data: {
+  code: string;
+  type: 'fixed' | 'percent';
+  value: number;
+  minOrderAmount?: number;
+  maxDiscountAmount?: number | null;
+  usageLimit?: number | null;
+  startsAt?: string | null;
+  expiresAt?: string | null;
+  description?: string | null;
+  isActive?: boolean;
+}): ClientPromocode {
+  const cleanCode = (data.code || '').trim().toUpperCase();
+  if (cleanCode.length < 2) {
+    throw new Error('Код промокода должен содержать не менее 2 символов');
+  }
+
+  const existing = sqlite.prepare('SELECT id FROM promocodes WHERE code = ? COLLATE NOCASE').get(cleanCode);
+  if (existing) {
+    throw new Error(`Промокод "${cleanCode}" уже существует`);
+  }
+
+  const type = data.type === 'percent' ? 'percent' : 'fixed';
+  const value = Math.round(Math.abs(Number(data.value) || 0));
+  if (value <= 0) {
+    throw new Error('Сумма или процент скидки должны быть больше 0');
+  }
+  if (type === 'percent' && value > 100) {
+    throw new Error('Процент скидки не может превышать 100%');
+  }
+
+  const id = `promo_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  const now = new Date().toISOString();
+  const minOrderAmount = Math.max(0, Math.round(Number(data.minOrderAmount) || 0));
+  const maxDiscountAmount = data.maxDiscountAmount ? Math.max(1, Math.round(Number(data.maxDiscountAmount))) : null;
+  const usageLimit = data.usageLimit ? Math.max(1, Math.round(Number(data.usageLimit))) : null;
+  const isActive = data.isActive !== false ? 1 : 0;
+  const startsAt = data.startsAt ? new Date(data.startsAt).toISOString() : null;
+  const expiresAt = data.expiresAt ? new Date(data.expiresAt).toISOString() : null;
+  const description = data.description ? data.description.trim() : null;
+
+  sqlite.prepare(`
+    INSERT INTO promocodes (
+      id, code, type, value, min_order_amount, max_discount_amount,
+      usage_limit, used_count, is_active, starts_at, expires_at, description,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    cleanCode,
+    type,
+    value,
+    minOrderAmount,
+    maxDiscountAmount,
+    usageLimit,
+    isActive,
+    startsAt,
+    expiresAt,
+    description,
+    now,
+    now
+  );
+
+  const created = getPromocodeById(id);
+  if (!created) throw new Error('Не удалось создать промокод');
+  return created;
+}
+
+export function updatePromocode(
+  id: string,
+  data: Partial<{
+    code: string;
+    type: 'fixed' | 'percent';
+    value: number;
+    minOrderAmount: number;
+    maxDiscountAmount: number | null;
+    usageLimit: number | null;
+    startsAt: string | null;
+    expiresAt: string | null;
+    description: string | null;
+    isActive: boolean;
+  }>
+): ClientPromocode {
+  const current = getPromocodeById(id);
+  if (!current) {
+    throw new Error('Промокод не найден');
+  }
+
+  let code = current.code;
+  if (data.code !== undefined) {
+    const clean = data.code.trim().toUpperCase();
+    if (clean.length < 2) throw new Error('Код промокода должен содержать не менее 2 символов');
+    if (clean !== current.code) {
+      const existing = sqlite.prepare('SELECT id FROM promocodes WHERE code = ? COLLATE NOCASE AND id != ?').get(clean, id);
+      if (existing) throw new Error(`Промокод "${clean}" уже существует`);
+      code = clean;
+    }
+  }
+
+  const type = data.type !== undefined ? (data.type === 'percent' ? 'percent' : 'fixed') : current.type;
+  let value = data.value !== undefined ? Math.round(Math.abs(Number(data.value) || 0)) : current.value;
+  if (value <= 0) throw new Error('Сумма или процент скидки должны быть больше 0');
+  if (type === 'percent' && value > 100) throw new Error('Процент скидки не может превышать 100%');
+
+  const minOrderAmount = data.minOrderAmount !== undefined ? Math.max(0, Math.round(Number(data.minOrderAmount) || 0)) : current.minOrderAmount;
+  const maxDiscountAmount = data.maxDiscountAmount !== undefined
+    ? (data.maxDiscountAmount ? Math.max(1, Math.round(Number(data.maxDiscountAmount))) : null)
+    : current.maxDiscountAmount;
+  const usageLimit = data.usageLimit !== undefined
+    ? (data.usageLimit ? Math.max(1, Math.round(Number(data.usageLimit))) : null)
+    : current.usageLimit;
+  const isActive = data.isActive !== undefined ? (data.isActive ? 1 : 0) : (current.isActive ? 1 : 0);
+  const startsAt = data.startsAt !== undefined ? (data.startsAt ? new Date(data.startsAt).toISOString() : null) : current.startsAt;
+  const expiresAt = data.expiresAt !== undefined ? (data.expiresAt ? new Date(data.expiresAt).toISOString() : null) : current.expiresAt;
+  const description = data.description !== undefined ? (data.description ? data.description.trim() : null) : current.description;
+  const now = new Date().toISOString();
+
+  sqlite.prepare(`
+    UPDATE promocodes SET
+      code = ?,
+      type = ?,
+      value = ?,
+      min_order_amount = ?,
+      max_discount_amount = ?,
+      usage_limit = ?,
+      is_active = ?,
+      starts_at = ?,
+      expires_at = ?,
+      description = ?,
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    code,
+    type,
+    value,
+    minOrderAmount,
+    maxDiscountAmount,
+    usageLimit,
+    isActive,
+    startsAt,
+    expiresAt,
+    description,
+    now,
+    id
+  );
+
+  return getPromocodeById(id)!;
+}
+
+export function deletePromocode(id: string): boolean {
+  const info = sqlite.prepare('DELETE FROM promocodes WHERE id = ?').run(id);
+  return info.changes > 0;
+}
+
+export function validateAndCalculatePromocode(
+  code: string,
+  cartTotal: number
+): {
+  valid: boolean;
+  error?: string;
+  promocode?: {
+    id: string;
+    code: string;
+    type: 'fixed' | 'percent';
+    value: number;
+    discount: number;
+    finalTotal: number;
+    minOrderAmount: number;
+    description: string | null;
+  };
+} {
+  const cleanCode = (code || '').trim().toUpperCase();
+  if (!cleanCode) {
+    return { valid: false, error: 'Введите промокод' };
+  }
+
+  const numTotal = Number(cartTotal);
+  if (!Number.isFinite(numTotal) || numTotal < 0) {
+    return { valid: false, error: 'Некорректная сумма корзины' };
+  }
+
+  const row = sqlite.prepare('SELECT * FROM promocodes WHERE code = ? COLLATE NOCASE').get(cleanCode) as unknown as DbPromocode | undefined;
+  if (!row) {
+    return { valid: false, error: 'Промокод не найден' };
+  }
+
+  if (!row.is_active) {
+    return { valid: false, error: 'Промокод деактивирован' };
+  }
+
+  const now = new Date();
+  if (row.starts_at && new Date(row.starts_at) > now) {
+    return { valid: false, error: 'Промокод еще не активен' };
+  }
+
+  if (row.expires_at && new Date(row.expires_at) < now) {
+    return { valid: false, error: 'Срок действия промокода истёк' };
+  }
+
+  if (row.usage_limit !== null && row.usage_limit > 0 && row.used_count >= row.usage_limit) {
+    return { valid: false, error: 'Лимит использований промокода исчерпан' };
+  }
+
+  if (row.min_order_amount > 0 && numTotal < row.min_order_amount) {
+    return {
+      valid: false,
+      error: `Минимальная сумма заказа для применения: ${row.min_order_amount.toLocaleString('ru-RU')} ₽ (в корзине ${Math.round(numTotal).toLocaleString('ru-RU')} ₽)`,
+    };
+  }
+
+  let rawDiscount = 0;
+  if (row.type === 'percent') {
+    rawDiscount = Math.round(numTotal * (row.value / 100));
+    if (row.max_discount_amount && rawDiscount > row.max_discount_amount) {
+      rawDiscount = row.max_discount_amount;
+    }
+  } else {
+    rawDiscount = row.value;
+  }
+
+  const discount = Math.max(0, Math.min(rawDiscount, numTotal));
+  const finalTotal = Math.max(0, numTotal - discount);
+
+  return {
+    valid: true,
+    promocode: {
+      id: row.id,
+      code: row.code.toUpperCase(),
+      type: (row.type === 'percent' ? 'percent' : 'fixed') as 'fixed' | 'percent',
+      value: row.value,
+      discount,
+      finalTotal,
+      minOrderAmount: row.min_order_amount,
+      description: row.description,
+    },
+  };
+}
+
+export function incrementPromocodeUsage(code: string): void {
+  try {
+    const clean = (code || '').trim();
+    if (!clean) return;
+    sqlite.prepare('UPDATE promocodes SET used_count = used_count + 1, updated_at = ? WHERE code = ? COLLATE NOCASE').run(
+      new Date().toISOString(),
+      clean
+    );
+  } catch (err) {
+    console.error('Ошибка обновления счетчика промокода:', err);
   }
 }
 

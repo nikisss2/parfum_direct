@@ -1,4 +1,4 @@
-import type { Perfume, ProductKind, Gender } from '../types';
+import type { Perfume, ProductKind, Gender, PromoCode, PromoCodeType, PromoCodeValidationResult } from '../types';
 import { safeGetItem } from '../utils/storage';
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
@@ -387,5 +387,81 @@ export function adminCreateOrderApi(token: string, orderData: any) {
       'x-admin-token': token,
     },
     body: JSON.stringify(orderData),
+  });
+}
+
+// ============================================================================
+// ПРОМОКОДЫ: API КЛИЕНТ ДЛЯ КОРЗИНЫ И АДМИН-ПАНЕЛИ
+// ============================================================================
+
+export function validatePromocodeApi(code: string, cartTotal: number): Promise<PromoCodeValidationResult> {
+  return apiFetch<PromoCodeValidationResult>('/api/promocodes/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, cartTotal }),
+  });
+}
+
+export function fetchAdminPromocodes(token: string): Promise<{ ok: boolean; promocodes: PromoCode[] }> {
+  return apiFetch<{ ok: boolean; promocodes: PromoCode[] }>('/api/admin/promocodes', {
+    headers: { 'x-admin-token': token },
+  });
+}
+
+export function createAdminPromocode(
+  token: string,
+  data: {
+    code: string;
+    type: PromoCodeType;
+    value: number;
+    minOrderAmount?: number;
+    maxDiscountAmount?: number | null;
+    usageLimit?: number | null;
+    startsAt?: string | null;
+    expiresAt?: string | null;
+    description?: string | null;
+    isActive?: boolean;
+  }
+): Promise<{ ok: boolean; promocode: PromoCode }> {
+  return apiFetch<{ ok: boolean; promocode: PromoCode }>('/api/admin/promocodes', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-token': token,
+    },
+    body: JSON.stringify(data),
+  });
+}
+
+export function updateAdminPromocode(
+  token: string,
+  id: string,
+  data: Partial<{
+    code: string;
+    type: PromoCodeType;
+    value: number;
+    minOrderAmount: number;
+    maxDiscountAmount: number | null;
+    usageLimit: number | null;
+    startsAt: string | null;
+    expiresAt: string | null;
+    description: string | null;
+    isActive: boolean;
+  }>
+): Promise<{ ok: boolean; promocode: PromoCode }> {
+  return apiFetch<{ ok: boolean; promocode: PromoCode }>(`/api/admin/promocodes/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-token': token,
+    },
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteAdminPromocode(token: string, id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/admin/promocodes/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'x-admin-token': token },
   });
 }

@@ -54,6 +54,14 @@ import {
   saveUserCartInDb,
   exportUserDataInDb,
   deleteUserAccountInDb,
+  getAllPromocodes,
+  getPromocodeById,
+  getPromocodeByCode,
+  createPromocode,
+  updatePromocode,
+  deletePromocode,
+  validateAndCalculatePromocode,
+  incrementPromocodeUsage,
 } from './db.js';
 import { syncOrderToSpreadsheets, triggerExcelUpdate, GOOGLE_SHEET_URL } from './sheetsSync.js';
 
@@ -989,6 +997,122 @@ app.post('/api/admin/orders', authAdmin, async (req, res) => {
     res.status(201).json({ ok: true, order: created });
   } catch (err: any) {
     res.status(400).json({ ok: false, error: err.message || 'Ошибка создания заказа' });
+  }
+});
+
+// ============================================================================
+// ПРОМОКОДЫ: ВАЛИДАЦИЯ, ПРИМЕНЕНИЕ И УПРАВЛЕНИЕ В АДМИНКЕ
+// ============================================================================
+
+// Публичная валидация промокода (в корзине и чекауте)
+app.post('/api/promocodes/validate', (req, res) => {
+  try {
+    const { code, cartTotal } = req.body || {};
+    if (!code || typeof code !== 'string') {
+      res.status(400).json({ ok: false, valid: false, error: 'Укажите промокод' });
+      return;
+    }
+    const result = validateAndCalculatePromocode(code, Number(cartTotal) || 0);
+    if (!result.valid) {
+      res.status(200).json({ ok: false, valid: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, valid: true, promocode: result.promocode });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, valid: false, error: err.message || 'Ошибка проверки промокода' });
+  }
+});
+
+// Список всех промокодов (только администратор)
+app.get('/api/admin/promocodes', authAdmin, (_req, res) => {
+  try {
+    const promocodes = getAllPromocodes(true);
+    res.json({ ok: true, promocodes });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err.message || 'Ошибка получения промокодов' });
+  }
+});
+
+// Создание нового промокода на фиксированную сумму или процент (только администратор)
+app.post('/api/admin/promocodes', authAdmin, (req, res) => {
+  try {
+    const {
+      code,
+      type,
+      value,
+      minOrderAmount,
+      maxDiscountAmount,
+      usageLimit,
+      startsAt,
+      expiresAt,
+      description,
+      isActive,
+    } = req.body || {};
+
+    if (!code || typeof code !== 'string' || !code.trim()) {
+      res.status(400).json({ ok: false, error: 'Код промокода обязателен' });
+      return;
+    }
+
+    if (type !== 'fixed' && type !== 'percent') {
+      res.status(400).json({ ok: false, error: 'Тип промокода должен быть "fixed" (сумма в рублях) или "percent" (процент)' });
+      return;
+    }
+
+    const numValue = Number(value);
+    if (!Number.isFinite(numValue) || numValue <= 0) {
+      res.status(400).json({ ok: false, error: 'Номинал скидки должен быть положительным числом' });
+      return;
+    }
+
+    if (type === 'percent' && (numValue < 1 || numValue > 100)) {
+      res.status(400).json({ ok: false, error: 'Процент скидки должен быть от 1 до 100' });
+      return;
+    }
+
+    const promocode = createPromocode({
+      code,
+      type,
+      value: numValue,
+      minOrderAmount: minOrderAmount !== undefined ? Number(minOrderAmount) : 0,
+      maxDiscountAmount: maxDiscountAmount !== undefined && maxDiscountAmount !== null ? Number(maxDiscountAmount) : null,
+      usageLimit: usageLimit !== undefined && usageLimit !== null ? Number(usageLimit) : null,
+      startsAt: startsAt || null,
+      expiresAt: expiresAt || null,
+      description: description ? String(description) : null,
+      isActive: isActive !== false,
+    });
+
+    res.status(201).json({ ok: true, promocode });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err.message || 'Ошибка создания промокода' });
+  }
+});
+
+// Редактирование / активация / деактивация промокода (только администратор)
+app.put('/api/admin/promocodes/:id', authAdmin, (req, res) => {
+  try {
+    const { id } = req.params;
+    const updateData = req.body || {};
+    const updated = updatePromocode(id, updateData);
+    res.json({ ok: true, promocode: updated });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err.message || 'Ошибка обновления промокода' });
+  }
+});
+
+// Удаление промокода (только администратор)
+app.delete('/api/admin/promocodes/:id', authAdmin, (req, res) => {
+  try {
+    const { id } = req.params;
+    const deleted = deletePromocode(id);
+    if (!deleted) {
+      res.status(404).json({ ok: false, error: 'Промокод не найден' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err.message || 'Ошибка удаления промокода' });
   }
 });
 

@@ -52,6 +52,7 @@ interface ShopContextType {
     items: Order['items'];
     totalAmount: number;
     discount: number;
+    promoCode?: string;
     deliveryMethod: string;
     deliveryPrice: number;
     paymentMethod: string;
@@ -342,6 +343,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     items: Order['items'];
     totalAmount: number;
     discount: number;
+    promoCode?: string;
     deliveryMethod: string;
     deliveryPrice: number;
     paymentMethod: string;
@@ -357,6 +359,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       items: data.items,
       totalAmount: data.totalAmount,
       discount: data.discount,
+      promoCode: data.promoCode,
       deliveryMethod: data.deliveryMethod,
       deliveryPrice: data.deliveryPrice,
       paymentMethod: data.paymentMethod || 'СБП (Система быстрых платежей)',

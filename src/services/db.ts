@@ -1,8 +1,76 @@
-import { CartItem, Order, OrderStatus, SavedAddress, User } from '../types';
+import { CartItem, Order, OrderStatus, SavedAddress, User, PromoCode, PromoCodeType, PromoCodeValidationResult } from '../types';
 
 const USERS_STORAGE_KEY = 'parfum_direct_users_db';
 const ORDERS_STORAGE_KEY = 'parfum_direct_all_orders';
 const CURRENT_USER_KEY = 'parfum_direct_active_user_id';
+const PROMOCODES_STORAGE_KEY = 'parfum_direct_promocodes_db';
+
+const SEED_PROMOCODES: PromoCode[] = [
+  {
+    id: 'promo_arome1000',
+    code: 'AROME1000',
+    type: 'fixed',
+    value: 1000,
+    minOrderAmount: 5000,
+    maxDiscountAmount: null,
+    usageLimit: null,
+    usedCount: 0,
+    isActive: true,
+    startsAt: null,
+    expiresAt: null,
+    description: 'Скидка 1 000 ₽ на заказ от 5 000 ₽',
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-01T00:00:00.000Z',
+  },
+  {
+    id: 'promo_arome500',
+    code: 'AROME500',
+    type: 'fixed',
+    value: 500,
+    minOrderAmount: 2500,
+    maxDiscountAmount: null,
+    usageLimit: null,
+    usedCount: 0,
+    isActive: true,
+    startsAt: null,
+    expiresAt: null,
+    description: 'Скидка 500 ₽ на заказ от 2 500 ₽',
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-01T00:00:00.000Z',
+  },
+  {
+    id: 'promo_welcome',
+    code: 'WELCOME',
+    type: 'percent',
+    value: 15,
+    minOrderAmount: 0,
+    maxDiscountAmount: null,
+    usageLimit: null,
+    usedCount: 0,
+    isActive: true,
+    startsAt: null,
+    expiresAt: null,
+    description: 'Приветственная скидка 15%',
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-01T00:00:00.000Z',
+  },
+  {
+    id: 'promo_parfum10',
+    code: 'PARFUM10',
+    type: 'percent',
+    value: 10,
+    minOrderAmount: 0,
+    maxDiscountAmount: null,
+    usageLimit: null,
+    usedCount: 0,
+    isActive: true,
+    startsAt: null,
+    expiresAt: null,
+    description: 'Скидка 10% на весь заказ',
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-01T00:00:00.000Z',
+  },
+];
 
 interface StoredUser extends User {
   passwordHash: string;
@@ -587,6 +655,80 @@ class DatabaseService {
 
   public saveUserWishlist(userId: string, wishlist: string[]) {
     safeSetItem(`parfum_direct_wishlist_${userId}`, JSON.stringify(wishlist));
+  }
+
+  // --- Promo Codes (LocalStorage + Server API Sync) ---
+  public getAllLocalPromocodes(): PromoCode[] {
+    try {
+      const stored = safeGetItem(PROMOCODES_STORAGE_KEY);
+      if (!stored) {
+        safeSetItem(PROMOCODES_STORAGE_KEY, JSON.stringify(SEED_PROMOCODES));
+        return SEED_PROMOCODES;
+      }
+      return JSON.parse(stored);
+    } catch {
+      return SEED_PROMOCODES;
+    }
+  }
+
+  public saveLocalPromocodes(list: PromoCode[]) {
+    safeSetItem(PROMOCODES_STORAGE_KEY, JSON.stringify(list));
+  }
+
+  public async validatePromocode(code: string, cartTotal: number): Promise<PromoCodeValidationResult> {
+    try {
+      const res = await fetch('/api/promocodes/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, cartTotal }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return data;
+      }
+    } catch {}
+
+    // Fallback: Local calculation
+    const clean = (code || '').trim().toUpperCase();
+    const promos = this.getAllLocalPromocodes();
+    const found = promos.find(p => p.code.toUpperCase() === clean);
+    if (!found) {
+      return { ok: false, valid: false, error: 'Промокод не найден' };
+    }
+    if (!found.isActive) {
+      return { ok: false, valid: false, error: 'Промокод деактивирован' };
+    }
+    if (found.minOrderAmount > 0 && cartTotal < found.minOrderAmount) {
+      return {
+        ok: false,
+        valid: false,
+        error: `Минимальная сумма заказа: ${found.minOrderAmount.toLocaleString('ru-RU')} ₽ (в корзине ${Math.round(cartTotal).toLocaleString('ru-RU')} ₽)`,
+      };
+    }
+    let rawDiscount = 0;
+    if (found.type === 'percent') {
+      rawDiscount = Math.round(cartTotal * (found.value / 100));
+      if (found.maxDiscountAmount && rawDiscount > found.maxDiscountAmount) {
+        rawDiscount = found.maxDiscountAmount;
+      }
+    } else {
+      rawDiscount = found.value;
+    }
+    const discount = Math.max(0, Math.min(rawDiscount, cartTotal));
+    return {
+      ok: true,
+      valid: true,
+      promocode: {
+        id: found.id,
+        code: found.code,
+        type: found.type,
+        value: found.value,
+        discount,
+        finalTotal: Math.max(0, cartTotal - discount),
+        minOrderAmount: found.minOrderAmount,
+        description: found.description,
+      },
+    };
   }
 }
 

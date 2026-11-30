@@ -80,6 +80,7 @@ export interface Order {
   items: OrderItem[];
   totalAmount: number;
   discount: number;
+  promoCode?: string;
   deliveryMethod: string;
   deliveryPrice: number;
   status: OrderStatus;
@@ -134,3 +135,38 @@ export const PRODUCT_KIND_OPTIONS: { id: ProductKind; label: string }[] = [
   { id: 'makeup', label: 'Макияж' },
   { id: 'bodycare', label: 'Уход за телом' },
 ];
+
+export type PromoCodeType = 'fixed' | 'percent';
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  type: PromoCodeType;
+  value: number;
+  minOrderAmount: number;
+  maxDiscountAmount: number | null;
+  usageLimit: number | null;
+  usedCount: number;
+  isActive: boolean;
+  startsAt: string | null;
+  expiresAt: string | null;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PromoCodeValidationResult {
+  ok: boolean;
+  valid: boolean;
+  error?: string;
+  promocode?: {
+    id: string;
+    code: string;
+    type: PromoCodeType;
+    value: number;
+    discount: number;
+    finalTotal: number;
+    minOrderAmount: number;
+    description: string | null;
+  };
+}

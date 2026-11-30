@@ -153,6 +153,7 @@ export const CheckoutPage: React.FC = () => {
   const location = useLocation();
 
   const discountAmount = (location.state as any)?.discountAmount || 0;
+  const appliedPromoCode = (location.state as any)?.promoCode || '';
 
   // Form states
   const [fullName, setFullName] = useState(user?.fullName || '');
@@ -384,6 +385,7 @@ export const CheckoutPage: React.FC = () => {
       items: orderItems,
       totalAmount: finalTotal,
       discount: discountAmount + appliedBonusPoints,
+      promoCode: appliedPromoCode || undefined,
       deliveryMethod: `${selectedDelivery.name}${isFreeShipping ? ' (Бесплатно от 25 000 ₽)' : ''}`,
       deliveryPrice: 0,
       paymentMethod: 'Оплата в Telegram (СБП / перевод)',
