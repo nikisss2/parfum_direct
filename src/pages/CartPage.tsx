@@ -282,7 +282,7 @@ export const CartPage: React.FC = () => {
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Например, AROME1000 или WELCOME"
+                  placeholder="Введите промокод"
                   value={promoCode}
                   onChange={e => setPromoCode(e.target.value)}
                   disabled={Boolean(appliedPromo)}
