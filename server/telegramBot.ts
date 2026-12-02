@@ -352,10 +352,10 @@ async function handleOrdersCommand(chatId: number) {
   const listText = latest
     .map((o, idx) => {
       const emoji = statusEmoji[o.status] || o.statusLabel || o.status;
-      const clientName = o.recipient?.fullName || o.customer_name || 'Клиент';
-      const phone = o.recipient?.phone || o.customer_phone || '';
-      const orderNum = o.orderNumber || o.order_number;
-      const channel = formatConfirmationChannelDisplay(o.confirmationChannel || o.confirmation_channel);
+      const clientName = o.recipient?.fullName || 'Клиент';
+      const phone = o.recipient?.phone || '';
+      const orderNum = o.orderNumber;
+      const channel = formatConfirmationChannelDisplay(o.confirmationChannel);
       return (
         `<b>${idx + 1}. №${escapeHtml(orderNum)}</b> | <b>${Number(o.totalAmount).toLocaleString('ru-RU')} ₽</b>\n` +
         `   └ Статус: <i>${escapeHtml(emoji)}</i> • ${escapeHtml(channel)}\n` +
@@ -389,7 +389,6 @@ async function handleSingleOrderCommand(chatId: number, orderNum: string) {
   const order = all.find(
     o =>
       (o.orderNumber && o.orderNumber.toLowerCase() === clean) ||
-      (o.order_number && o.order_number.toLowerCase() === clean) ||
       o.id === clean
   );
 
@@ -421,13 +420,13 @@ async function handleSingleOrderCommand(chatId: number, orderNum: string) {
   };
   const statusStr = statusEmoji[order.status] || order.statusLabel || order.status;
 
-  const rawChannel = typeof (order.confirmationChannel || order.confirmation_channel) === 'string'
-    ? String(order.confirmationChannel || order.confirmation_channel).trim().toLowerCase()
+  const rawChannel = typeof order.confirmationChannel === 'string'
+    ? String(order.confirmationChannel).trim().toLowerCase()
     : 'telegram';
   const channelDisplay = formatConfirmationChannelDisplay(rawChannel);
   const rawTelegram = (recipient.telegram || '').trim();
   const clientTg = rawTelegram.replace(/^@+/, '').trim();
-  const waUrl = formatWhatsAppUrl(recipient.phone || order.customer_phone);
+  const waUrl = formatWhatsAppUrl(recipient.phone);
 
   const telegramLine = clientTg
     ? `💬 <b>Telegram:</b> ${escapeHtml(rawTelegram.startsWith('@') ? rawTelegram : `@${clientTg}`)}\n`
@@ -442,8 +441,8 @@ async function handleSingleOrderCommand(chatId: number, orderNum: string) {
 🔔 <b>Канал подтверждения:</b> ${escapeHtml(channelDisplay)}
 ${order.trackingNumber ? `📍 <b>Трек-номер:</b> <code>${escapeHtml(order.trackingNumber)}</code>\n` : ''}📅 <b>Дата:</b> ${new Date(order.createdAt).toLocaleString('ru-RU')}
 
-👤 <b>Получатель:</b> ${escapeHtml(recipient.fullName || order.customer_name || 'Не указано')}
-📱 <b>Телефон:</b> <code>${escapeHtml(recipient.phone || order.customer_phone || 'Не указан')}</code>
+👤 <b>Получатель:</b> ${escapeHtml(recipient.fullName || 'Не указано')}
+📱 <b>Телефон:</b> <code>${escapeHtml(recipient.phone || 'Не указан')}</code>
 ${telegramLine}${recipient.email ? `✉️ <b>Email:</b> <code>${escapeHtml(recipient.email)}</code>\n` : ''}📍 <b>Город:</b> ${escapeHtml(recipient.city || 'Не указан')}
 🚚 <b>Способ доставки:</b> ${escapeHtml(order.deliveryMethod || 'СДЭК')}
 🏠 <b>Адрес / ПВЗ:</b> <code>${escapeHtml(recipient.address || 'Не указан')}</code>

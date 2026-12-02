@@ -65,6 +65,7 @@ export interface OrderItem {
   name: string;
   brand: string;
   volumeLabel: string;
+  volume?: string;
   price: number;
   quantity: number;
   image: string;
@@ -87,12 +88,18 @@ export interface Order {
   orderNumber: string;
   userId?: string;
   date: string;
+  createdAt?: string;
+  updatedAt?: string;
   items: OrderItem[];
+  subtotal?: number;
   totalAmount: number;
+  total?: number;
   discount: number;
+  bonusUsed?: number;
   promoCode?: string;
   deliveryMethod: string;
   deliveryPrice: number;
+  deliveryCost?: number;
   status: OrderStatus;
   statusLabel: string;
   trackingNumber?: string;
@@ -109,6 +116,14 @@ export interface Order {
     address: string;
     comment?: string;
   };
+  delivery?: {
+    method: string;
+    city: string;
+    address: string;
+    comment?: string;
+  };
+  isMasked?: boolean;
+  isOwner?: boolean;
 }
 
 export interface SavedAddress {

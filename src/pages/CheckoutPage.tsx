@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import {
   ConfirmationChannel,
-  CONFIRMATION_CHANNEL_LABELS,
   SavedAddress,
 } from '../types';
 import { PvzPoint, INITIAL_PVZ_DATABASE } from '../data/pvzData';
@@ -25,6 +24,7 @@ import {
   CONFIRMATION_CHANNELS_MAP,
   STORE_TELEGRAM,
   buildChannelDeepLink,
+  buildOrderConfirmationMessage,
   copyTextToClipboard,
   openChannelLink,
 } from '../utils/confirmationChannels';
@@ -457,44 +457,14 @@ export const CheckoutPage: React.FC = () => {
       body: JSON.stringify(newOrder),
     }).catch(err => console.warn('Telegram notification error:', err));
 
-    const itemsFormatted = cart
-      .map(
-        (it, idx) =>
-          `${idx + 1}. ${it.brand} ${it.name} — ${it.volumeLabel} × ${it.quantity} шт. = ${(it.price * it.quantity).toLocaleString('ru-RU')} ₽`
-      )
-      .join('\n');
+    const enrichedOrder = {
+      ...newOrder,
+      subtotal: cartTotalPrice,
+      discount: discountAmount,
+      bonusUsed: appliedBonusPoints,
+    };
 
-    const contactLines = [
-      `Покупатель: ${fullName.trim()}`,
-      `Телефон: ${phone.trim()}`,
-      ...(cleanTelegram ? [`Telegram: ${cleanTelegram}`] : []),
-      ...(email.trim() ? [`Email: ${email.trim()}`] : []),
-      `Способ подтверждения: ${CONFIRMATION_CHANNEL_LABELS[confirmationChannel]}`,
-      `Город: ${city.trim()} (${cityDeliveryDays})`,
-      `Доставка: ${selectedDelivery.name} (${isFreeShipping ? 'Бесплатно от 25 000 ₽ до 2 500 км от МСК' : 'от 0 ₽ по тарифам ТК'})`,
-      `Адрес ПВЗ / доставки: ${address.trim()}`,
-      ...(comment.trim() ? [`Комментарий: ${comment.trim()}`] : []),
-    ].join('\n');
-
-    const summaryLines = [
-      `Товары: ${cartTotalPrice.toLocaleString('ru-RU')} ₽`,
-      ...(discountAmount > 0 ? [`Скидка: -${discountAmount.toLocaleString('ru-RU')} ₽`] : []),
-      ...(appliedBonusPoints > 0 ? [`Списание бонусов: -${appliedBonusPoints.toLocaleString('ru-RU')} ₽`] : []),
-      `Доставка: ${isFreeShipping ? '0 ₽ (Бесплатно от 25 000 ₽)' : 'от 0 ₽ (по тарифам ТК, склад в Москве)'}`,
-      `ИТОГО К ОПЛАТЕ: ${finalTotal.toLocaleString('ru-RU')} ₽`,
-    ].join('\n');
-
-    const formattedOrderText = `НОВЫЙ ЗАКАЗ №${newOrder.orderNumber}
-MAISON ARÔME (maisonarome.ru)
-
-${contactLines}
-
-СОСТАВ ЗАКАЗА:
-${itemsFormatted}
-
-${summaryLines}
-
-Прошу подтвердить наличие позиций, выслать фото флаконов перед отправкой и направить реквизиты для оплаты.`;
+    const formattedOrderText = buildOrderConfirmationMessage(enrichedOrder, confirmationChannel);
 
     const copied = await copyTextToClipboard(formattedOrderText);
 
@@ -507,7 +477,7 @@ ${summaryLines}
 
     navigate(`/order-success/${newOrder.orderNumber}`, {
       state: {
-        order: newOrder,
+        order: enrichedOrder,
         orderId: newOrder.orderNumber,
         orderText: formattedOrderText,
         confirmationChannel,
@@ -570,15 +540,7 @@ ${summaryLines}
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span
-                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors duration-300 ${
-                            isSelected
-                              ? 'bg-white/15 text-white'
-                              : 'bg-zinc-100 text-zinc-900 group-hover:bg-zinc-200/80'
-                          }`}
-                        >
-                          <ChannelIcon channel={ch.id} className="w-[18px] h-[18px]" />
-                        </span>
+                        <ChannelIcon channel={ch.id} className="w-9 h-9" />
 
                         <span
                           className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all duration-300 shrink-0 ${
@@ -635,9 +597,7 @@ ${summaryLines}
                     transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     className="flex items-start gap-3"
                   >
-                    <div className="w-8 h-8 rounded-full bg-zinc-950 text-white flex items-center justify-center shrink-0 mt-0.5">
-                      <ChannelIcon channel={confirmationChannel} className="w-4 h-4" />
-                    </div>
+                    <ChannelIcon channel={confirmationChannel} className="w-8 h-8 mt-0.5" />
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-xs font-medium text-zinc-950 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span>{selectedChannelMeta.label}</span>
@@ -1156,7 +1116,7 @@ ${summaryLines}
               disabled={isSubmitting || !agreeTerms}
               className="pill-btn-black py-4 px-6 rounded-full text-xs font-medium w-full text-center flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-40"
             >
-              <ChannelIcon channel={confirmationChannel} className="w-4 h-4 text-white shrink-0" />
+              <ChannelIcon channel={confirmationChannel} className="w-[18px] h-[18px]" />
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
                   key={isSubmitting ? 'submitting' : confirmationChannel}

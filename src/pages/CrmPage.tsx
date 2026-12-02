@@ -13,9 +13,11 @@ import {
   adminAwardLoyaltyPointsApi,
   fetchProducts,
   listItemToPerfume,
+  AdminUserRecord,
 } from '../api/catalog';
 import { ConfirmationChannel, CONFIRMATION_CHANNEL_LABELS, Perfume } from '../types';
 import { ChannelIcon } from '../components/ChannelIcon';
+import { AdminUserOrdersModal } from '../components/AdminUserOrdersModal';
 import {
   LayoutDashboard,
   Package,
@@ -78,6 +80,7 @@ export const CrmPage: React.FC = () => {
 
   // Order Detail Modal
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [viewingUserOrders, setViewingUserOrders] = useState<AdminUserRecord | null>(null);
 
   // Loyalty Awarding State
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
@@ -628,8 +631,8 @@ export const CrmPage: React.FC = () => {
                               {(() => {
                                 const ch: ConfirmationChannel = order.confirmationChannel || 'telegram';
                                 return (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 border border-zinc-200/80 text-[10px] font-medium text-zinc-800">
-                                    <ChannelIcon channel={ch} className="w-2.5 h-2.5" />
+                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-100 border border-zinc-200/80 text-[10px] font-medium text-zinc-800">
+                                    <ChannelIcon channel={ch} className="w-3.5 h-3.5" />
                                     <span>{CONFIRMATION_CHANNEL_LABELS[ch]}</span>
                                   </span>
                                 );
@@ -849,8 +852,12 @@ export const CrmPage: React.FC = () => {
                       const ordersCount = Number(u.orders_count || 0);
                       const isSelected = selectedUserIds.includes(u.id);
                       return (
-                        <tr key={u.id} className={`hover:bg-zinc-50/80 transition-colors ${isSelected ? 'bg-zinc-50/60' : ''}`}>
-                          <td className="py-3.5 px-4 text-center">
+                        <tr
+                          key={u.id}
+                          onClick={() => setViewingUserOrders(u)}
+                          className={`hover:bg-zinc-50/90 transition-colors cursor-pointer ${isSelected ? 'bg-zinc-50/60' : ''}`}
+                        >
+                          <td className="py-3.5 px-4 text-center" onClick={e => e.stopPropagation()}>
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -906,8 +913,17 @@ export const CrmPage: React.FC = () => {
                             {totalSpent.toLocaleString('ru-RU')} ₽
                           </td>
 
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
+                          <td className="py-3.5 px-4 text-right" onClick={e => e.stopPropagation()}>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingUserOrders(u)}
+                                className="px-3 py-1.5 rounded-full bg-zinc-950 text-white hover:bg-zinc-800 text-[11px] font-medium transition-all inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                                title="Открыть все заказы клиента"
+                              >
+                                <Package className="w-3 h-3" />
+                                <span>Заказы ({ordersCount})</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1361,8 +1377,8 @@ export const CrmPage: React.FC = () => {
                 {(() => {
                   const ch: ConfirmationChannel = selectedOrder.confirmationChannel || 'telegram';
                   return (
-                    <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900 text-white text-[10px] font-medium">
-                      <ChannelIcon channel={ch} className="w-3 h-3" />
+                    <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-zinc-200 text-zinc-900 text-[11px] font-medium">
+                      <ChannelIcon channel={ch} className="w-4 h-4" />
                       <span>Канал: {CONFIRMATION_CHANNEL_LABELS[ch]}</span>
                     </div>
                   );
@@ -1616,6 +1632,18 @@ export const CrmPage: React.FC = () => {
           </div>
         </div>
       )}
+      <AdminUserOrdersModal
+        user={viewingUserOrders}
+        adminToken={adminToken}
+        onClose={() => setViewingUserOrders(null)}
+        onOrderUpdated={updatedOrder => {
+          setOrders(prev => prev.map(item => (item.id === updatedOrder.id ? { ...item, ...updatedOrder } : item)));
+          if (selectedOrder && selectedOrder.id === updatedOrder.id) {
+            setSelectedOrder((prev: any) => ({ ...prev, ...updatedOrder }));
+          }
+        }}
+        showToast={(title, message, type) => showToast(title, message, type)}
+      />
     </div>
   );
 };

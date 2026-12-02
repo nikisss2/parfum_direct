@@ -163,6 +163,10 @@ try {
 } catch {}
 
 try {
+  sqlite.exec('ALTER TABLE orders ADD COLUMN bonus_used INTEGER NOT NULL DEFAULT 0');
+} catch {}
+
+try {
   const promoCountRow = sqlite.prepare('SELECT COUNT(*) as count FROM promocodes').get() as { count: number };
   if (promoCountRow && promoCountRow.count === 0) {
     const insertPromo = sqlite.prepare(`
@@ -249,6 +253,7 @@ export interface DbOrder {
   customer_email: string | null;
   total_amount: number;
   discount: number;
+  bonus_used?: number | null;
   delivery_method: string;
   delivery_price: number;
   payment_method: string;
@@ -263,6 +268,75 @@ export interface DbOrder {
   promo_code?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface FormattedOrderItem {
+  name: string;
+  brand: string;
+  volumeLabel: string;
+  volume: string;
+  price: number;
+  quantity: number;
+  image: string;
+  [key: string]: unknown;
+}
+
+export interface FormattedOrder {
+  id: string;
+  orderNumber: string;
+  userId: string | null;
+  date: string;
+  createdAt: string;
+  updatedAt: string;
+  items: FormattedOrderItem[];
+  subtotal: number;
+  discount: number;
+  bonusUsed: number;
+  deliveryPrice: number;
+  deliveryCost: number;
+  totalAmount: number;
+  total: number;
+  promoCode: string | null;
+  deliveryMethod: string;
+  paymentMethod: string;
+  confirmationChannel: ConfirmationChannel;
+  isPaid: boolean;
+  paidAt: string | null;
+  status: string;
+  statusLabel: string;
+  trackingNumber: string | null;
+  recipient: {
+    fullName: string;
+    phone: string;
+    email: string;
+    telegram?: string;
+    city: string;
+    address: string;
+    comment?: string;
+  };
+  delivery: {
+    method: string;
+    city: string;
+    address: string;
+    comment?: string;
+  };
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  full_name: string;
+  phone: string;
+  city: string;
+  default_address: string;
+  role: string;
+  created_at: string;
+  orders_count: number;
+  total_spent: number;
+  last_order_at: string | null;
+  card_number: string | null;
+  bonus_balance: number;
+  bonus_tier: string;
 }
 
 // ============================================================================
@@ -589,15 +663,54 @@ export function setUserWishlist(userId: string, wishlist: string[]): void {
 // ЗАКАЗЫ: СОХРАНЕНИЕ В БАЗУ, ИСТОРИЯ, СТАТУСЫ
 // ============================================================================
 
+const CLEAN_CUSTOMER_PHONE_SQL =
+  "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(customer_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '')";
+
+export function extractPhoneLast10(phone?: string | null): string | null {
+  if (!phone || typeof phone !== 'string') return null;
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}
+
+function normalizeEmailValue(email?: string | null): string | null {
+  if (!email || typeof email !== 'string') return null;
+  const clean = email.trim().toLowerCase();
+  return clean.includes('@') ? clean : null;
+}
+
+function resolveUniqueOrderNumber(requested?: string | null): string {
+  const checkStmt = sqlite.prepare('SELECT 1 FROM orders WHERE LOWER(order_number) = LOWER(?) LIMIT 1');
+  const candidate = typeof requested === 'string' ? requested.trim().replace(/^#/, '').toUpperCase() : '';
+  if (/^PD-\d{4,10}$/.test(candidate) && !checkStmt.get(candidate)) {
+    return candidate;
+  }
+  for (let i = 0; i < 10; i++) {
+    const generated = `PD-${Math.floor(10000 + Math.random() * 90000)}`;
+    if (!checkStmt.get(generated)) return generated;
+  }
+  return `PD-${Date.now().toString().slice(-6)}`;
+}
+
 export function createOrderInDb(data: {
+  orderNumber?: string;
   userId?: string | null;
   items: any[];
-  totalAmount: number;
-  discount: number;
+  totalAmount?: number;
+  total?: number;
+  discount?: number;
+  bonusUsed?: number;
+  bonusPointsUsed?: number;
   promoCode?: string | null;
-  deliveryMethod: string;
-  deliveryPrice: number;
-  paymentMethod: string;
+  deliveryMethod?: string;
+  deliveryPrice?: number;
+  deliveryCost?: number;
+  delivery?: {
+    method?: string;
+    city?: string;
+    address?: string;
+    comment?: string;
+  };
+  paymentMethod?: string;
   confirmationChannel?: ConfirmationChannel | string;
   isPaid?: boolean;
   recipient: {
@@ -609,10 +722,9 @@ export function createOrderInDb(data: {
     address?: string;
     comment?: string;
   };
-}): any {
+}): FormattedOrder {
   const id = `ord_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  const randomNum = Math.floor(10000 + Math.random() * 90000);
-  const orderNumber = `PD-${randomNum}`;
+  const orderNumber = resolveUniqueOrderNumber(data.orderNumber);
   const now = new Date().toISOString();
 
   const status = 'assembling';
@@ -621,16 +733,28 @@ export function createOrderInDb(data: {
   const rawTelegram = typeof data.recipient.telegram === 'string' ? data.recipient.telegram.trim() : '';
   const sanitizedRecipient = {
     ...data.recipient,
+    fullName: (data.recipient.fullName || 'Покупатель').trim(),
+    phone: (data.recipient.phone || '').trim(),
+    email: (data.recipient.email || '').trim(),
+    city: (data.recipient.city || data.delivery?.city || '').trim(),
+    address: (data.recipient.address || data.delivery?.address || '').trim(),
+    comment: (data.recipient.comment || data.delivery?.comment || '').trim(),
     telegram: rawTelegram && rawTelegram !== '@' ? rawTelegram : undefined,
   };
+
+  const totalAmount = Math.round(Number(data.totalAmount ?? data.total ?? 0));
+  const discount = Math.round(Number(data.discount ?? 0));
+  const bonusUsed = Math.max(0, Math.round(Number(data.bonusUsed ?? data.bonusPointsUsed ?? 0)));
+  const deliveryPrice = Math.max(0, Math.round(Number(data.deliveryPrice ?? data.deliveryCost ?? 0)));
+  const deliveryMethod = (data.deliveryMethod || data.delivery?.method || 'СДЭК Доставка').trim();
 
   const stmt = sqlite.prepare(`
     INSERT INTO orders (
       id, order_number, user_id, customer_name, customer_phone, customer_email,
-      total_amount, discount, delivery_method, delivery_price, payment_method,
+      total_amount, discount, bonus_used, delivery_method, delivery_price, payment_method,
       confirmation_channel, is_paid, paid_at, status, status_label, tracking_number,
       items_json, recipient_json, promo_code, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   stmt.run(
@@ -640,10 +764,11 @@ export function createOrderInDb(data: {
     sanitizedRecipient.fullName || 'Покупатель',
     sanitizedRecipient.phone || '',
     sanitizedRecipient.email || null,
-    Math.round(data.totalAmount),
-    Math.round(data.discount || 0),
-    data.deliveryMethod || 'СДЭК Доставка',
-    Math.round(data.deliveryPrice || 0),
+    totalAmount,
+    discount,
+    bonusUsed,
+    deliveryMethod,
+    deliveryPrice,
     data.paymentMethod || 'СБП',
     confirmationChannel,
     data.isPaid ? 1 : 0,
@@ -667,15 +792,62 @@ export function createOrderInDb(data: {
   );
 }
 
-function formatOrderRow(row: DbOrder): any {
-  let items = [];
-  let recipient = {};
+function formatOrderRow(row: DbOrder): FormattedOrder {
+  let rawItems: any[] = [];
+  let rawRecipient: Record<string, any> = {};
   try {
-    items = JSON.parse(row.items_json);
+    const parsed = JSON.parse(row.items_json);
+    if (Array.isArray(parsed)) rawItems = parsed;
   } catch {}
   try {
-    recipient = JSON.parse(row.recipient_json);
+    const parsed = JSON.parse(row.recipient_json);
+    if (parsed && typeof parsed === 'object') rawRecipient = parsed;
   } catch {}
+
+  const items: FormattedOrderItem[] = rawItems.map(it => {
+    const volumeLabel = String(it?.volumeLabel || it?.volume || '').trim();
+    const quantity = Math.max(1, Number(it?.quantity) || 1);
+    const price = Number(it?.price) || 0;
+    return {
+      ...it,
+      name: String(it?.name || ''),
+      brand: String(it?.brand || ''),
+      volumeLabel,
+      volume: volumeLabel,
+      quantity,
+      price,
+      image: String(it?.image || ''),
+    };
+  });
+
+  const itemsSubtotal = items.reduce((sum, it) => sum + it.price * it.quantity, 0);
+  const deliveryPrice = Number(row.delivery_price) || 0;
+  const discount = Number(row.discount) || 0;
+  const totalAmount = Number(row.total_amount) || 0;
+  const bonusUsed = Number(row.bonus_used) || 0;
+  const subtotal = itemsSubtotal > 0 ? itemsSubtotal : Math.max(0, totalAmount + discount - deliveryPrice);
+
+  const rawTelegram = typeof rawRecipient.telegram === 'string' ? rawRecipient.telegram.trim() : '';
+  const city = String(rawRecipient.city || '').trim();
+  const address = String(rawRecipient.address || '').trim();
+  const comment = String(rawRecipient.comment || '').trim();
+
+  const recipient: FormattedOrder['recipient'] = {
+    fullName: String(rawRecipient.fullName || row.customer_name || 'Покупатель').trim(),
+    phone: String(rawRecipient.phone || row.customer_phone || '').trim(),
+    email: String(rawRecipient.email || row.customer_email || '').trim(),
+    ...(rawTelegram && rawTelegram !== '@' ? { telegram: rawTelegram } : {}),
+    city,
+    address,
+    ...(comment ? { comment } : {}),
+  };
+
+  const delivery: FormattedOrder['delivery'] = {
+    method: String(row.delivery_method || '').trim(),
+    city,
+    address,
+    ...(comment ? { comment } : {}),
+  };
 
   return {
     id: row.id,
@@ -683,12 +855,17 @@ function formatOrderRow(row: DbOrder): any {
     userId: row.user_id,
     date: row.created_at.split('T')[0],
     createdAt: row.created_at,
+    updatedAt: row.updated_at || row.created_at,
     items,
-    totalAmount: row.total_amount,
-    discount: row.discount,
-    promoCode: (row as any).promo_code || null,
+    subtotal,
+    discount,
+    bonusUsed,
+    deliveryPrice,
+    deliveryCost: deliveryPrice,
+    totalAmount,
+    total: totalAmount,
+    promoCode: row.promo_code || null,
     deliveryMethod: row.delivery_method,
-    deliveryPrice: row.delivery_price,
     paymentMethod: row.payment_method,
     confirmationChannel: normalizeConfirmationChannel(row.confirmation_channel),
     isPaid: Boolean(row.is_paid),
@@ -697,36 +874,91 @@ function formatOrderRow(row: DbOrder): any {
     statusLabel: row.status_label,
     trackingNumber: row.tracking_number,
     recipient,
+    delivery,
   };
 }
 
-export function getUserOrdersFromDb(userId?: string, email?: string): any[] {
-  if (!userId && !email) return [];
+export function doesOrderBelongToUser(
+  order: FormattedOrder,
+  user: { id?: string | null; email?: string | null; phone?: string | null; role?: string | null } | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.id && order.userId && order.userId === user.id) return true;
+  const userEmail = normalizeEmailValue(user.email);
+  const orderEmail = normalizeEmailValue(order.recipient?.email);
+  if (userEmail && orderEmail && userEmail === orderEmail) return true;
+  const userPhone = extractPhoneLast10(user.phone);
+  const orderPhone = extractPhoneLast10(order.recipient?.phone);
+  if (userPhone && orderPhone && userPhone === orderPhone) return true;
+  return false;
+}
+
+export function getUserOrdersFromDb(userId?: string, email?: string, phone?: string): FormattedOrder[] {
+  const conditions: string[] = [];
+  const params: any[] = [];
+
+  if (userId && userId.trim()) {
+    conditions.push('user_id = ?');
+    params.push(userId.trim());
+  }
+
+  const cleanEmail = normalizeEmailValue(email);
+  if (cleanEmail) {
+    conditions.push('(customer_email IS NOT NULL AND LOWER(TRIM(customer_email)) = ?)');
+    params.push(cleanEmail);
+  }
+
+  const phoneLast10 = extractPhoneLast10(phone);
+  if (phoneLast10) {
+    conditions.push(`(LENGTH(${CLEAN_CUSTOMER_PHONE_SQL}) >= 10 AND SUBSTR(${CLEAN_CUSTOMER_PHONE_SQL}, -10) = ?)`);
+    params.push(phoneLast10);
+  }
+
+  if (!conditions.length) return [];
+
   const stmt = sqlite.prepare(`
     SELECT * FROM orders
-    WHERE user_id = ? OR (customer_email IS NOT NULL AND LOWER(customer_email) = LOWER(?))
+    WHERE ${conditions.join(' OR ')}
     ORDER BY created_at DESC
   `);
-  const rows = stmt.all(userId || '', email || '') as unknown as DbOrder[];
+  const rows = stmt.all(...params) as unknown as DbOrder[];
   return rows.map(formatOrderRow);
 }
 
-export function findOrderForTracking(query: string): any | null {
+export function getOrderByRefForUser(
+  orderRef: string,
+  user: { id?: string | null; email?: string | null; phone?: string | null; role?: string | null }
+): FormattedOrder | null {
+  const clean = (orderRef || '').trim().replace(/^#/, '');
+  if (!clean) return null;
+  const stmt = sqlite.prepare(`
+    SELECT * FROM orders
+    WHERE LOWER(order_number) = LOWER(?) OR id = ?
+    ORDER BY created_at DESC
+    LIMIT 1
+  `);
+  const row = stmt.get(clean, clean) as unknown as DbOrder | undefined;
+  if (!row) return null;
+  const formatted = formatOrderRow(row);
+  return doesOrderBelongToUser(formatted, user) ? formatted : null;
+}
+
+export function findOrderForTracking(query: string): FormattedOrder | null {
   const clean = query.trim().replace(/^#/, '');
   if (!clean || clean.length < 5) return null;
 
-  const digitsOnly = clean.replace(/\D/g, '');
-  const isPhone = digitsOnly.length >= 10;
+  const phoneLast10 = extractPhoneLast10(clean);
+  const looksLikePhone = Boolean(phoneLast10) && !/[a-zа-я]/i.test(clean);
 
-  if (isPhone) {
-    const last10 = digitsOnly.slice(-10);
+  if (looksLikePhone && phoneLast10) {
     const stmt = sqlite.prepare(`
       SELECT * FROM orders
-      WHERE REPLACE(REPLACE(REPLACE(REPLACE(customer_phone, ' ', ''), '-', ''), '(', ''), ')', '') LIKE ?
+      WHERE LENGTH(${CLEAN_CUSTOMER_PHONE_SQL}) >= 10 AND SUBSTR(${CLEAN_CUSTOMER_PHONE_SQL}, -10) = ?
       ORDER BY created_at DESC
       LIMIT 1
     `);
-    const row = stmt.get(`%${last10}%`) as unknown as DbOrder;
+    const row = stmt.get(phoneLast10) as unknown as DbOrder | undefined;
     return row ? formatOrderRow(row) : null;
   }
 
@@ -736,23 +968,62 @@ export function findOrderForTracking(query: string): any | null {
     ORDER BY created_at DESC
     LIMIT 1
   `);
-  const row = stmt.get(clean, clean, clean) as unknown as DbOrder;
+  const row = stmt.get(clean, clean, clean) as unknown as DbOrder | undefined;
   return row ? formatOrderRow(row) : null;
 }
 
-export function getAllOrdersFromDb(limit: number = 200, status?: string): any[] {
-  let query = 'SELECT * FROM orders';
+export function getAllOrdersFromDb(
+  limit: number = 200,
+  status?: string,
+  filters?: { userId?: string; email?: string; phone?: string; q?: string }
+): FormattedOrder[] {
+  const whereClauses: string[] = [];
   const params: any[] = [];
 
   if (status && status !== 'all') {
-    query += ' WHERE status = ?';
+    whereClauses.push('status = ?');
     params.push(status);
   }
-  query += ' ORDER BY created_at DESC LIMIT ?';
-  params.push(limit);
 
-  const stmt = sqlite.prepare(query);
-  const rows = stmt.all(...params) as unknown as DbOrder[];
+  const identityClauses: string[] = [];
+  if (filters?.userId?.trim()) {
+    identityClauses.push('user_id = ?');
+    params.push(filters.userId.trim());
+  }
+  const cleanEmail = normalizeEmailValue(filters?.email);
+  if (cleanEmail) {
+    identityClauses.push('(customer_email IS NOT NULL AND LOWER(TRIM(customer_email)) = ?)');
+    params.push(cleanEmail);
+  }
+  const phoneLast10 = extractPhoneLast10(filters?.phone);
+  if (phoneLast10) {
+    identityClauses.push(`(LENGTH(${CLEAN_CUSTOMER_PHONE_SQL}) >= 10 AND SUBSTR(${CLEAN_CUSTOMER_PHONE_SQL}, -10) = ?)`);
+    params.push(phoneLast10);
+  }
+  if (identityClauses.length) {
+    whereClauses.push(`(${identityClauses.join(' OR ')})`);
+  }
+
+  if (filters?.q?.trim()) {
+    const like = `%${filters.q.trim().toLowerCase()}%`;
+    const qPhone = extractPhoneLast10(filters.q);
+    if (qPhone) {
+      whereClauses.push(
+        `(LOWER(order_number) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(COALESCE(customer_email, '')) LIKE ? OR SUBSTR(${CLEAN_CUSTOMER_PHONE_SQL}, -10) = ?)`
+      );
+      params.push(like, like, like, qPhone);
+    } else {
+      whereClauses.push(
+        "(LOWER(order_number) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(COALESCE(customer_email, '')) LIKE ? OR LOWER(COALESCE(tracking_number, '')) LIKE ?)"
+      );
+      params.push(like, like, like, like);
+    }
+  }
+
+  const safeLimit = Math.min(Math.max(1, Math.round(limit || 200)), 1000);
+  const whereSql = whereClauses.length ? ` WHERE ${whereClauses.join(' AND ')}` : '';
+  const stmt = sqlite.prepare(`SELECT * FROM orders${whereSql} ORDER BY created_at DESC LIMIT ?`);
+  const rows = stmt.all(...params, safeLimit) as unknown as DbOrder[];
   return rows.map(formatOrderRow);
 }
 
@@ -833,7 +1104,7 @@ export function updateOrderStatusInDb(
     }
   }
 
-  return formatOrderRow(getStmt.get(existing.id) as unknown as DbOrder);
+  return formatOrderRow(getStmt.get(existing.id, existing.id) as unknown as DbOrder);
 }
 
 export function deleteOrderInDb(orderId: string): boolean {
@@ -846,20 +1117,174 @@ export function deleteOrderInDb(orderId: string): boolean {
 // АДМИН-ПАНЕЛЬ: СПИСОК ПОЛЬЗОВАТЕЛЕЙ И СТАТИСТИКА
 // ============================================================================
 
-export function getAllUsersForAdmin(): any[] {
-  const stmt = sqlite.prepare(`
+export function getAllUsersForAdmin(): AdminUserSummary[] {
+  const users = sqlite.prepare(`
     SELECT
-      u.id, u.email, u.full_name, u.phone, u.city, u.role, u.created_at,
-      (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) as orders_count,
-      (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.user_id = u.id) as total_spent,
+      u.id, u.email, u.full_name, u.phone, u.city, u.default_address, u.role, u.created_at,
       b.card_number,
       COALESCE(b.balance, 500) as bonus_balance,
       COALESCE(b.tier, 'Silver') as bonus_tier
     FROM users u
     LEFT JOIN bonus_cards b ON b.user_id = u.id
     ORDER BY u.created_at DESC
-  `);
-  return stmt.all();
+  `).all() as Array<{
+    id: string;
+    email: string;
+    full_name: string;
+    phone: string | null;
+    city: string | null;
+    default_address: string | null;
+    role: string;
+    created_at: string;
+    card_number: string | null;
+    bonus_balance: number;
+    bonus_tier: string;
+  }>;
+
+  const orderRefs = sqlite.prepare(`
+    SELECT id, user_id, customer_email, customer_phone, total_amount, created_at
+    FROM orders
+    ORDER BY created_at DESC
+  `).all() as Array<{
+    id: string;
+    user_id: string | null;
+    customer_email: string | null;
+    customer_phone: string | null;
+    total_amount: number;
+    created_at: string;
+  }>;
+
+  const ordersByUserId = new Map<string, typeof orderRefs>();
+  const ordersByEmail = new Map<string, typeof orderRefs>();
+  const ordersByPhone = new Map<string, typeof orderRefs>();
+
+  for (const ord of orderRefs) {
+    if (ord.user_id) {
+      const list = ordersByUserId.get(ord.user_id) ?? [];
+      list.push(ord);
+      ordersByUserId.set(ord.user_id, list);
+    }
+    const email = normalizeEmailValue(ord.customer_email);
+    if (email) {
+      const list = ordersByEmail.get(email) ?? [];
+      list.push(ord);
+      ordersByEmail.set(email, list);
+    }
+    const phone = extractPhoneLast10(ord.customer_phone);
+    if (phone) {
+      const list = ordersByPhone.get(phone) ?? [];
+      list.push(ord);
+      ordersByPhone.set(phone, list);
+    }
+  }
+
+  return users.map(u => {
+    const matched = new Map<string, (typeof orderRefs)[number]>();
+    for (const o of ordersByUserId.get(u.id) ?? []) matched.set(o.id, o);
+    const uEmail = normalizeEmailValue(u.email);
+    if (uEmail) {
+      for (const o of ordersByEmail.get(uEmail) ?? []) matched.set(o.id, o);
+    }
+    const uPhone = extractPhoneLast10(u.phone);
+    if (uPhone) {
+      for (const o of ordersByPhone.get(uPhone) ?? []) matched.set(o.id, o);
+    }
+
+    let totalSpent = 0;
+    let lastOrderAt: string | null = null;
+    for (const o of matched.values()) {
+      totalSpent += Number(o.total_amount) || 0;
+      if (!lastOrderAt || o.created_at > lastOrderAt) {
+        lastOrderAt = o.created_at;
+      }
+    }
+
+    return {
+      id: u.id,
+      email: u.email,
+      full_name: u.full_name,
+      phone: u.phone || '',
+      city: u.city || '',
+      default_address: u.default_address || '',
+      role: u.role,
+      created_at: u.created_at,
+      orders_count: matched.size,
+      total_spent: totalSpent,
+      last_order_at: lastOrderAt,
+      card_number: u.card_number || null,
+      bonus_balance: Number(u.bonus_balance ?? 500),
+      bonus_tier: u.bonus_tier || 'Silver',
+    };
+  });
+}
+
+export function getAdminUserOrders(userId: string): {
+  user: AdminUserSummary;
+  orders: FormattedOrder[];
+  summary: {
+    ordersCount: number;
+    totalSpent: number;
+    averageCheck: number;
+    lastOrderAt: string | null;
+  };
+} | null {
+  const row = sqlite.prepare(`
+    SELECT
+      u.id, u.email, u.full_name, u.phone, u.city, u.default_address, u.role, u.created_at,
+      b.card_number,
+      COALESCE(b.balance, 500) as bonus_balance,
+      COALESCE(b.tier, 'Silver') as bonus_tier
+    FROM users u
+    LEFT JOIN bonus_cards b ON b.user_id = u.id
+    WHERE u.id = ?
+    LIMIT 1
+  `).get(userId) as
+    | {
+        id: string;
+        email: string;
+        full_name: string;
+        phone: string | null;
+        city: string | null;
+        default_address: string | null;
+        role: string;
+        created_at: string;
+        card_number: string | null;
+        bonus_balance: number;
+        bonus_tier: string;
+      }
+    | undefined;
+
+  if (!row) return null;
+
+  const orders = getUserOrdersFromDb(row.id, row.email, row.phone || undefined);
+  const totalSpent = orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  const lastOrderAt = orders.length > 0 ? orders[0].createdAt : null;
+
+  return {
+    user: {
+      id: row.id,
+      email: row.email,
+      full_name: row.full_name,
+      phone: row.phone || '',
+      city: row.city || '',
+      default_address: row.default_address || '',
+      role: row.role,
+      created_at: row.created_at,
+      orders_count: orders.length,
+      total_spent: totalSpent,
+      last_order_at: lastOrderAt,
+      card_number: row.card_number || null,
+      bonus_balance: Number(row.bonus_balance ?? 500),
+      bonus_tier: row.bonus_tier || 'Silver',
+    },
+    orders,
+    summary: {
+      ordersCount: orders.length,
+      totalSpent,
+      averageCheck: orders.length > 0 ? Math.round(totalSpent / orders.length) : 0,
+      lastOrderAt,
+    },
+  };
 }
 
 export function getAdminStats(): any {

@@ -297,27 +297,84 @@ export function fetchAdminStats(token: string) {
   });
 }
 
+export interface AdminUserRecord {
+  id: string;
+  email: string;
+  full_name: string;
+  phone: string;
+  city: string;
+  default_address?: string;
+  role: string;
+  created_at: string;
+  orders_count: number;
+  total_spent: number;
+  last_order_at?: string | null;
+  card_number?: string;
+  bonus_balance?: number;
+  bonus_tier?: string;
+}
+
 export function fetchAdminUsers(token: string) {
   return apiFetch<{
     ok: boolean;
-    users: Array<{
-      id: string;
-      email: string;
-      full_name: string;
-      phone: string;
-      city: string;
-      role: string;
-      created_at: string;
-      orders_count: number;
-      total_spent: number;
-      card_number?: string;
-      bonus_balance?: number;
-      bonus_tier?: string;
-    }>;
+    users: AdminUserRecord[];
   }>('/api/admin/users', {
     headers: {
       'x-admin-token': token,
     },
+  });
+}
+
+export function fetchAdminUserOrders(token: string, userId: string) {
+  return apiFetch<{
+    ok: boolean;
+    user: AdminUserRecord;
+    orders: import('../types').Order[];
+    summary: {
+      ordersCount: number;
+      totalSpent: number;
+      averageCheck: number;
+      lastOrderAt: string | null;
+    };
+  }>(`/api/admin/users/${encodeURIComponent(userId)}/orders`, {
+    headers: {
+      'x-admin-token': token,
+    },
+  });
+}
+
+export function fetchUserOrdersApi(token: string) {
+  return apiFetch<{ ok: boolean; orders: import('../types').Order[] }>('/api/user/orders', {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+}
+
+export function fetchUserOrderByRefApi(token: string, orderRef: string) {
+  return apiFetch<{ ok: boolean; order: import('../types').Order }>(
+    `/api/user/orders/${encodeURIComponent(orderRef)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export function fetchTrackedOrderApi(query: string, token?: string | null) {
+  return apiFetch<{
+    ok: boolean;
+    order: import('../types').Order & {
+      itemsCount: number;
+      city: string;
+      address: string;
+      recipientName: string;
+      isMasked: boolean;
+      isOwner: boolean;
+    };
+  }>(`/api/orders/track?q=${encodeURIComponent(query.trim())}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });
 }
 

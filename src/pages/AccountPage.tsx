@@ -1,10 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { safeGetItem } from '../utils/storage';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useShop } from '../context/ShopContext';
-import { fetchProductsByIds } from '../api/catalog';
+import { fetchProductsByIds, fetchUserOrdersApi } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
-import type { Perfume, SavedAddress } from '../types';
+import { ChannelIcon } from '../components/ChannelIcon';
+import {
+  buildOrderConfirmationMessage,
+  formatOrderDateTime,
+  getChannelMeta,
+  mergeAndSortOrders,
+} from '../utils/confirmationChannels';
+import type { ConfirmationChannel, Order, Perfume, SavedAddress } from '../types';
 import {
   User as UserIcon,
   Heart,
@@ -29,6 +36,7 @@ import {
 
 export const AccountPage: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const initialTab = searchParams.get('tab') as 'orders' | 'wishlist' | 'addresses' | 'profile' | 'loyalty' | null;
 
   const {
@@ -49,6 +57,58 @@ export const AccountPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'orders' | 'wishlist' | 'addresses' | 'profile' | 'loyalty'>(
     initialTab || 'orders'
   );
+  const [serverOrders, setServerOrders] = useState<Order[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setServerOrders([]);
+      setOrdersLoading(false);
+      return;
+    }
+    const token = safeGetItem('maison_auth_token') || safeGetItem('parfum_auth_token');
+    if (!token) {
+      setServerOrders([]);
+      setOrdersLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setOrdersLoading(true);
+    fetchUserOrdersApi(token)
+      .then(res => {
+        if (!cancelled && res.ok && Array.isArray(res.orders)) {
+          setServerOrders(res.orders);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setOrdersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, orders.length]);
+
+  const mergedOrders = useMemo(
+    () => mergeAndSortOrders(serverOrders, orders),
+    [serverOrders, orders]
+  );
+
+  const handleOpenOrderConfirmation = (order: Order) => {
+    const channel: ConfirmationChannel = order.confirmationChannel || 'telegram';
+    const orderRef = order.orderNumber || order.id;
+    navigate(`/order-success/${encodeURIComponent(orderRef)}`, {
+      state: {
+        order,
+        orderId: orderRef,
+        confirmationChannel: channel,
+        orderText: buildOrderConfirmationMessage(order, channel),
+        fromAccount: true,
+      },
+    });
+  };
 
   const [bonusCard, setBonusCard] = useState<{
     cardNumber: string;
@@ -147,7 +207,7 @@ export const AccountPage: React.FC = () => {
   const handleExportData = async () => {
     setExportLoading(true);
     try {
-      const token = safeGetItem('parfum_auth_token');
+      const token = safeGetItem('maison_auth_token') || safeGetItem('parfum_auth_token');
       const res = await fetch('/api/user/export-data', {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -175,7 +235,7 @@ export const AccountPage: React.FC = () => {
     }
     setDeleteLoading(true);
     try {
-      const token = safeGetItem('parfum_auth_token');
+      const token = safeGetItem('maison_auth_token') || safeGetItem('parfum_auth_token');
       const res = await fetch('/api/user/delete-account', {
         method: 'POST',
         headers: {
@@ -515,7 +575,7 @@ export const AccountPage: React.FC = () => {
           }`}
         >
           <Package className="w-3.5 h-3.5" />
-          <span>Мои заказы ({orders.length})</span>
+          <span>Мои заказы ({mergedOrders.length})</span>
         </button>
 
         <button
@@ -572,7 +632,16 @@ export const AccountPage: React.FC = () => {
         {/* 1. ORDERS TAB */}
         {activeTab === 'orders' && (
           <div className="space-y-6">
-            {orders.length === 0 ? (
+            {ordersLoading && mergedOrders.length === 0 ? (
+              <div className="space-y-4">
+                {[0, 1].map(i => (
+                  <div
+                    key={i}
+                    className="h-52 rounded-[28px] bg-zinc-100/80 border border-zinc-200/60 animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : mergedOrders.length === 0 ? (
               <div className="p-12 text-center bg-[#F7F7F9] rounded-[28px] border border-zinc-200/60 space-y-4">
                 <Package className="w-10 h-10 text-zinc-400 mx-auto stroke-[1.5]" />
                 <h3 className="text-lg font-light text-zinc-900">У вас пока нет заказов</h3>
@@ -589,97 +658,140 @@ export const AccountPage: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-4">
-                {orders.map(order => (
-                  <div
-                    key={order.id}
-                    className="p-6 rounded-[28px] bg-white border border-zinc-200/60 shadow-2xs space-y-4"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-zinc-100 gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-normal text-sm sm:text-base text-zinc-950">
-                            Заказ {order.orderNumber}
-                          </span>
-                          <span
-                            className={`px-3 py-1 rounded-full text-[10px] font-normal uppercase tracking-[0.1em] ${
-                              order.status === 'paid'
-                                ? 'bg-emerald-50 text-emerald-800'
-                                : order.status === 'sent'
-                                ? 'bg-zinc-100 text-zinc-800'
-                                : 'bg-amber-50 text-amber-800'
-                            }`}
-                          >
-                            {order.statusLabel || order.status}
-                          </span>
-                        </div>
-                        <div className="text-xs text-zinc-400 mt-1 text-delicate font-light">
-                          Дата оформления: {order.date} · {order.deliveryMethod}
-                        </div>
-                      </div>
+                {mergedOrders.map(order => {
+                  const ch: ConfirmationChannel = order.confirmationChannel || 'telegram';
+                  const channelMeta = getChannelMeta(ch);
+                  const resolvedTotal = Number(order.totalAmount ?? order.total ?? 0);
+                  const resolvedDate = formatOrderDateTime(order.createdAt, order.date);
+                  const resolvedDelivery = order.delivery?.method || order.deliveryMethod || 'СДЭК Доставка';
+                  const resolvedCity = order.recipient?.city || order.delivery?.city || 'Россия';
+                  const resolvedAddress = order.recipient?.address || order.delivery?.address || 'ПВЗ';
 
-                      <div className="text-left sm:text-right">
-                        <div className="font-medium text-base text-zinc-950 tabular-nums">
-                          {(order.totalAmount || 0).toLocaleString('ru-RU')} ₽
-                        </div>
-                        <div className="text-[11px] text-zinc-500 font-light inline-flex items-center gap-1">
-                          <span>{order.paymentMethod || 'Оплачен'}</span>
-                          <Check className="w-3 h-3 text-emerald-600 inline" />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Tracking Number */}
-                    {order.trackingNumber && (
-                      <div className="p-3.5 rounded-full bg-zinc-50 border border-zinc-200/60 flex items-center justify-between text-xs px-5">
-                        <div className="flex items-center gap-2 text-zinc-700">
-                          <Truck className="w-4 h-4 text-zinc-900" />
-                          <span className="text-delicate font-light">Трек-номер:</span>
-                          <strong className="tabular-nums text-zinc-900 font-medium">{order.trackingNumber}</strong>
-                        </div>
-                        <span className="text-[10px] text-zinc-400 uppercase tracking-widest font-light">СДЭК / Почта России</span>
-                      </div>
-                    )}
-
-                    {/* Items List */}
-                    <div className="divide-y divide-zinc-100">
-                      {(order.items || []).map((item, idx) => (
-                        <div key={idx} className="py-3 flex items-center gap-4 text-xs">
-                          <div className="w-12 h-14 bg-zinc-50 rounded-[12px] flex items-center justify-center p-1 shrink-0">
-                            <img
-                              src={item.image || '/assets/placeholder-product.svg'}
-                              alt=""
-                              className="w-full h-full object-contain mix-blend-multiply"
-                              onError={e => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.src = '/assets/placeholder-product.svg';
-                              }}
-                            />
+                  return (
+                    <div
+                      key={order.orderNumber || order.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleOpenOrderConfirmation(order)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleOpenOrderConfirmation(order);
+                        }
+                      }}
+                      className="group p-6 rounded-[28px] bg-white border border-zinc-200/70 hover:border-zinc-400 hover:-translate-y-0.5 shadow-2xs space-y-4 cursor-pointer transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 focus-visible:ring-offset-2"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-zinc-100 gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-normal text-sm sm:text-base text-zinc-950">
+                              Заказ {order.orderNumber}
+                            </span>
+                            <span
+                              className={`px-3 py-1 rounded-full text-[10px] font-normal uppercase tracking-[0.1em] ${
+                                order.status === 'paid' || order.status === 'delivered'
+                                  ? 'bg-emerald-50 text-emerald-800'
+                                  : order.status === 'sent'
+                                  ? 'bg-zinc-100 text-zinc-800'
+                                  : order.status === 'cancelled'
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {order.statusLabel || order.status}
+                            </span>
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-[10px] uppercase font-normal tracking-[0.14em] text-zinc-400">{item.brand || 'Maison Arôme'}</div>
-                            <div className="font-normal text-zinc-900 truncate">{item.name}</div>
-                            <div className="text-zinc-500 text-[11px] text-delicate">{item.volumeLabel}</div>
+                          <div className="text-xs text-zinc-400 mt-1 text-delicate font-light tabular-nums">
+                            {resolvedDate} · {resolvedDelivery}
                           </div>
-                          <div className="text-right">
-                            <div className="font-normal text-zinc-900 tabular-nums">
-                              {((item.price || 0) * (item.quantity || 1)).toLocaleString('ru-RU')} ₽
+                        </div>
+
+                        <div className="text-left sm:text-right">
+                          <div className="font-medium text-base text-zinc-950 tabular-nums">
+                            {resolvedTotal.toLocaleString('ru-RU')} ₽
+                          </div>
+                          <div className="text-[11px] text-zinc-500 font-light inline-flex items-center gap-1">
+                            <span>{order.paymentMethod || (order.isPaid ? 'Оплачен' : 'Оплата после подтверждения')}</span>
+                            {order.isPaid && <Check className="w-3 h-3 text-emerald-600 inline" />}
+                          </div>
+                        </div>
+                      </div>
+
+                      {order.trackingNumber && (
+                        <div className="p-3.5 rounded-full bg-zinc-50 border border-zinc-200/60 flex items-center justify-between text-xs px-5">
+                          <div className="flex items-center gap-2 text-zinc-700">
+                            <Truck className="w-4 h-4 text-zinc-900" />
+                            <span className="text-delicate font-light">Трек-номер:</span>
+                            <strong className="tabular-nums text-zinc-900 font-medium">{order.trackingNumber}</strong>
+                          </div>
+                          <span className="text-[10px] text-zinc-400 uppercase tracking-widest font-light">СДЭК / Почта России</span>
+                        </div>
+                      )}
+
+                      <div className="divide-y divide-zinc-100">
+                        {(order.items || []).map((item, idx) => {
+                          const qty = Number(item.quantity ?? (item as unknown as { qty?: number }).qty ?? 1) || 1;
+                          const vol = item.volumeLabel || item.volume || '';
+                          return (
+                            <div key={idx} className="py-3 flex items-center gap-4 text-xs">
+                              <div className="w-12 h-14 bg-zinc-50 rounded-[12px] flex items-center justify-center p-1 shrink-0">
+                                <img
+                                  src={item.image || '/assets/placeholder-product.svg'}
+                                  alt=""
+                                  className="w-full h-full object-contain mix-blend-multiply"
+                                  onError={e => {
+                                    e.currentTarget.onerror = null;
+                                    e.currentTarget.src = '/assets/placeholder-product.svg';
+                                  }}
+                                />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="text-[10px] uppercase font-normal tracking-[0.14em] text-zinc-400">{item.brand || 'Maison Arôme'}</div>
+                                <div className="font-normal text-zinc-900 truncate">{item.name}</div>
+                                {vol && <div className="text-zinc-500 text-[11px] text-delicate">{vol}</div>}
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="font-normal text-zinc-900 tabular-nums">
+                                  {((Number(item.price) || 0) * qty).toLocaleString('ru-RU')} ₽
+                                </div>
+                                <div className="text-zinc-400 text-[11px] tabular-nums">{qty} шт.</div>
+                              </div>
                             </div>
-                            <div className="text-zinc-400 text-[11px]">{item.quantity || 1} шт.</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                          );
+                        })}
+                      </div>
 
-                    <div className="pt-2 text-[11px] text-zinc-400 flex flex-col sm:flex-row sm:items-center justify-between border-t border-zinc-100 font-light text-delicate gap-1">
-                      <span>
-                        Адрес доставки: {order.recipient?.city || 'Россия'}, {order.recipient?.address || 'ПВЗ'}
-                      </span>
-                      <span>
-                        Получатель: {order.recipient?.fullName || 'Покупатель'} ({order.recipient?.phone || '—'})
-                      </span>
+                      <div className="pt-2 text-[11px] text-zinc-400 flex flex-col sm:flex-row sm:items-center justify-between border-t border-zinc-100 font-light text-delicate gap-1">
+                        <span>
+                          Адрес доставки: {resolvedCity}, {resolvedAddress}
+                        </span>
+                        <span>
+                          Получатель: {order.recipient?.fullName || 'Покупатель'} ({order.recipient?.phone || '—'})
+                        </span>
+                      </div>
+
+                      <div className="pt-3 border-t border-zinc-100">
+                        <div className="p-3.5 sm:px-4 rounded-2xl bg-[#F7F7F8] group-hover:bg-zinc-950 group-hover:text-white border border-zinc-200/70 group-hover:border-zinc-950 transition-colors duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <ChannelIcon channel={ch} className="w-7 h-7" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-zinc-950 group-hover:text-white transition-colors">
+                                Открыть и подтвердить в {channelMeta.label}
+                              </div>
+                              <div className="text-[11px] text-zinc-500 group-hover:text-zinc-300 font-light tabular-nums truncate transition-colors">
+                                Готовое сообщение и контакты бутика ({channelMeta.contactDisplay})
+                              </div>
+                            </div>
+                          </div>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-900 group-hover:text-white shrink-0 transition-colors">
+                            <span>Открыть заказ</span>
+                            <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

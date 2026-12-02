@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { safeGetItem, safeSetItem } from '../utils/storage';
 import { Link } from 'react-router-dom';
 import {
@@ -15,11 +15,14 @@ import {
   fetchAdminStats,
   fetchAdminUsers,
   fetchAdminOrders,
+  adminUpdateOrderStatusApi,
+  adminDeleteOrderApi,
   adminAwardLoyaltyPointsApi,
   fetchAdminPromocodes,
   createAdminPromocode,
   updateAdminPromocode,
   deleteAdminPromocode,
+  AdminUserRecord,
   CatalogListItem,
 } from '../api/catalog';
 import {
@@ -27,6 +30,7 @@ import {
   ProductKind,
   Gender,
   Perfume,
+  Order,
   OrderStatus,
   VolumeOption,
   PromoCode,
@@ -35,6 +39,11 @@ import {
   CONFIRMATION_CHANNEL_LABELS,
 } from '../types';
 import { ChannelIcon } from '../components/ChannelIcon';
+import { AdminUserOrdersModal } from '../components/AdminUserOrdersModal';
+import {
+  formatOrderDateTime,
+  mergeAndSortOrders,
+} from '../utils/confirmationChannels';
 import {
   Lock,
   PackagePlus,
@@ -128,20 +137,9 @@ export const AdminPage: React.FC = () => {
   const [isCreatingPromo, setIsCreatingPromo] = useState(false);
 
   // SQLite Database Users & Analytics state
-  const [adminUsers, setAdminUsers] = useState<Array<{
-    id: string;
-    email: string;
-    full_name: string;
-    phone: string;
-    city: string;
-    role: string;
-    created_at: string;
-    orders_count: number;
-    total_spent: number;
-    card_number?: string;
-    bonus_balance?: number;
-    bonus_tier?: string;
-  }>>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [serverOrders, setServerOrders] = useState<Order[]>([]);
+  const [viewingUserOrders, setViewingUserOrders] = useState<AdminUserRecord | null>(null);
   const [adminStats, setAdminStats] = useState<{
     totalOrders: number;
     totalRevenue: number;
@@ -444,8 +442,47 @@ export const AdminPage: React.FC = () => {
       if (usersRes.ok && usersRes.users) setAdminUsers(usersRes.users);
     } catch {}
     try {
+      const ordersRes = await fetchAdminOrders(activeToken);
+      if (ordersRes.ok && Array.isArray(ordersRes.orders)) {
+        setServerOrders(ordersRes.orders as Order[]);
+      }
+    } catch {}
+    try {
       await loadAdminPromocodes(activeToken);
     } catch {}
+  };
+
+  const handleAdminOrderStatusUpdate = async (
+    order: Order,
+    newStatus: OrderStatus,
+    newTracking?: string
+  ) => {
+    const activeToken = token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+    if (activeToken) {
+      try {
+        const res = await adminUpdateOrderStatusApi(activeToken, order.id, newStatus, newTracking);
+        if (res.ok) {
+          const updated = { ...order, ...(res.order || {}), status: newStatus, trackingNumber: newTracking ?? order.trackingNumber };
+          setServerOrders(prev => prev.map(item => (item.id === order.id ? updated : item)));
+        }
+      } catch {
+        // Fallback to local sync below
+      }
+    }
+    updateOrderStatus(order.id, newStatus, newTracking);
+  };
+
+  const handleAdminOrderDelete = async (order: Order) => {
+    const activeToken = token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || '';
+    if (activeToken) {
+      try {
+        await adminDeleteOrderApi(activeToken, order.id);
+        setServerOrders(prev => prev.filter(item => item.id !== order.id));
+      } catch {
+        // Fallback to local delete below
+      }
+    }
+    deleteOrder(order.id);
   };
 
   useEffect(() => {
@@ -855,20 +892,26 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  // Orders calculations
-  const totalRevenue = allOrders
-    .filter(o => o.status !== 'cancelled')
-    .reduce((sum, o) => sum + o.totalAmount, 0);
+  const combinedOrders = useMemo(
+    () => mergeAndSortOrders(serverOrders, allOrders),
+    [serverOrders, allOrders]
+  );
 
-  const filteredOrders = allOrders.filter(o => {
+  // Orders calculations
+  const totalRevenue = combinedOrders
+    .filter(o => o.status !== 'cancelled')
+    .reduce((sum, o) => sum + Number(o.totalAmount ?? o.total ?? 0), 0);
+
+  const filteredOrders = combinedOrders.filter(o => {
     if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
     if (orderSearch.trim()) {
       const q = orderSearch.toLowerCase().trim();
-      const matchNum = o.orderNumber.toLowerCase().includes(q);
-      const matchName = o.recipient.fullName.toLowerCase().includes(q);
-      const matchPhone = o.recipient.phone.toLowerCase().includes(q);
-      const matchCity = o.recipient.city.toLowerCase().includes(q);
-      return matchNum || matchName || matchPhone || matchCity;
+      const matchNum = (o.orderNumber || '').toLowerCase().includes(q);
+      const matchName = (o.recipient?.fullName || '').toLowerCase().includes(q);
+      const matchPhone = (o.recipient?.phone || '').toLowerCase().includes(q);
+      const matchCity = (o.recipient?.city || o.delivery?.city || '').toLowerCase().includes(q);
+      const matchPromo = (o.promoCode || '').toLowerCase().includes(q);
+      return matchNum || matchName || matchPhone || matchCity || matchPromo;
     }
     return true;
   });
@@ -1334,30 +1377,30 @@ export const AdminPage: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="p-4 rounded-2xl bg-white border border-zinc-200/70 shadow-2xs">
               <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">Всего заказов</div>
-              <div className="text-xl font-medium text-zinc-950 mt-1 tracking-tight">{allOrders.length}</div>
+              <div className="text-xl font-medium text-zinc-950 mt-1 tracking-tight tabular-nums">{combinedOrders.length}</div>
             </div>
             <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200">
               <div className="text-[10px] font-bold text-emerald-800 uppercase tracking-widest">Оплачено онлайн</div>
-              <div className="text-xl font-medium text-emerald-950 mt-1 tracking-tight">
-                {allOrders.filter(o => o.status === 'paid').length}
+              <div className="text-xl font-medium text-emerald-950 mt-1 tracking-tight tabular-nums">
+                {combinedOrders.filter(o => o.status === 'paid').length}
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200">
               <div className="text-[10px] font-bold text-amber-800 uppercase tracking-widest">В сборке</div>
-              <div className="text-xl font-medium text-amber-950 mt-1 tracking-tight">
-                {allOrders.filter(o => o.status === 'assembling').length}
+              <div className="text-xl font-medium text-amber-950 mt-1 tracking-tight tabular-nums">
+                {combinedOrders.filter(o => o.status === 'assembling').length}
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200">
               <div className="text-[10px] font-bold text-zinc-800 uppercase tracking-widest">Отправлено</div>
-              <div className="text-xl font-medium text-zinc-950 mt-1 tracking-tight">
-                {allOrders.filter(o => o.status === 'sent').length}
+              <div className="text-xl font-medium text-zinc-950 mt-1 tracking-tight tabular-nums">
+                {combinedOrders.filter(o => o.status === 'sent').length}
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-teal-50/60 border border-teal-200">
               <div className="text-[10px] font-bold text-teal-800 uppercase tracking-widest">Доставлено</div>
-              <div className="text-xl font-medium text-teal-950 mt-1 tracking-tight">
-                {allOrders.filter(o => o.status === 'delivered').length}
+              <div className="text-xl font-medium text-teal-950 mt-1 tracking-tight tabular-nums">
+                {combinedOrders.filter(o => o.status === 'delivered').length}
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-zinc-950 text-white border border-zinc-900">
@@ -1365,7 +1408,7 @@ export const AdminPage: React.FC = () => {
                 <TrendingUp className="w-3 h-3 text-emerald-400" />
                 Выручка
               </div>
-              <div className="text-base sm:text-lg font-medium mt-1 text-emerald-400 tracking-tight truncate">
+              <div className="text-base sm:text-lg font-medium mt-1 text-emerald-400 tracking-tight truncate tabular-nums">
                 {totalRevenue.toLocaleString('ru-RU')} ₽
               </div>
             </div>
@@ -1376,7 +1419,7 @@ export const AdminPage: React.FC = () => {
             <div className="relative w-full sm:w-80">
               <input
                 type="text"
-                placeholder="Поиск по номеру, имени или телефону..."
+                placeholder="Поиск по номеру, имени, телефону, промокоду..."
                 value={orderSearch}
                 onChange={e => setOrderSearch(e.target.value)}
                 className="w-full text-xs pl-9 pr-3.5 py-2.5 rounded-full bg-zinc-50 border border-zinc-200 outline-none focus:border-black transition-colors"
@@ -1414,12 +1457,12 @@ export const AdminPage: React.FC = () => {
             <div className="p-12 text-center bg-white rounded-2xl border border-zinc-200/70 space-y-3">
               <ShoppingBag className="w-10 h-10 text-zinc-300 mx-auto" />
               <div className="text-sm font-bold text-zinc-800">
-                {allOrders.length === 0
+                {combinedOrders.length === 0
                   ? 'Входящих заказов пока нет'
                   : 'Заказов с выбранными параметрами не найдено'}
               </div>
               <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                Оформите тестовый заказ на сайте, и он моментально появится в этой панели со статусом «Оплачен онлайн».
+                Оформите тестовый заказ на сайте, и он моментально появится в этой панели.
               </p>
             </div>
           ) : (
@@ -1429,6 +1472,26 @@ export const AdminPage: React.FC = () => {
                   editingTracking[order.id] !== undefined
                     ? editingTracking[order.id]
                     : (order.trackingNumber || '');
+                const ch: ConfirmationChannel = order.confirmationChannel || 'telegram';
+                const orderItems = Array.isArray(order.items) ? order.items : [];
+                const itemsSubtotal = orderItems.reduce((sum, it) => {
+                  const qty = Number(it.quantity ?? (it as unknown as { qty?: number }).qty ?? 1) || 1;
+                  return sum + (Number(it.price) || 0) * qty;
+                }, 0);
+                const subtotal = Number(order.subtotal ?? itemsSubtotal) || itemsSubtotal;
+                const total = Number(order.totalAmount ?? order.total ?? 0);
+                const bonusUsed = Number(order.bonusUsed ?? 0);
+                const rawDiscount = Number(order.discount ?? 0);
+                const promoDiscount =
+                  bonusUsed > 0 && rawDiscount >= bonusUsed && subtotal - rawDiscount === total
+                    ? rawDiscount - bonusUsed
+                    : rawDiscount;
+                const deliveryCost = Number(order.deliveryCost ?? order.deliveryPrice ?? 0);
+                const deliveryMethod = order.delivery?.method || order.deliveryMethod || 'СДЭК Доставка';
+                const deliveryCity = order.recipient?.city || order.delivery?.city || '';
+                const deliveryAddress = order.recipient?.address || order.delivery?.address || '';
+                const comment = order.recipient?.comment || order.delivery?.comment || '';
+                const orderRef = order.orderNumber || order.id;
 
                 return (
                   <div
@@ -1438,14 +1501,36 @@ export const AdminPage: React.FC = () => {
                     {/* Header: Number, Date, Status */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-100">
                       <div className="flex flex-wrap items-center gap-3">
-                        <span className="text-base font-medium text-zinc-950 tracking-tight">
-                          №{order.orderNumber}
+                        <span className="text-base font-medium text-zinc-950 tracking-tight tabular-nums">
+                          №{orderRef}
                         </span>
-                        <span className="text-xs text-zinc-400 uppercase tracking-wider text-[11px]">от {order.date}</span>
+                        <span className="text-xs text-zinc-500 tabular-nums">
+                          {formatOrderDateTime(order.createdAt, order.date)}
+                        </span>
                         {getStatusBadge(order.status)}
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                            order.isPaid
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/70'
+                              : 'bg-zinc-100 text-zinc-600 border border-zinc-200/80'
+                          }`}
+                        >
+                          {order.isPaid ? 'Оплачен' : 'Ожидает оплаты'}
+                        </span>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <Link
+                          to={`/order-success/${encodeURIComponent(orderRef)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-2 rounded-2xl border border-zinc-200 hover:border-black text-xs text-zinc-700 hover:text-black inline-flex items-center gap-1.5 transition-colors"
+                          title="Открыть страницу заказа"
+                        >
+                          <span>Страница заказа</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+
                         {/* Status Change Dropdown */}
                         <div className="flex items-center gap-1.5">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 hidden sm:inline">Статус:</span>
@@ -1453,8 +1538,8 @@ export const AdminPage: React.FC = () => {
                             value={order.status}
                             onChange={e => {
                               const newStatus = e.target.value as OrderStatus;
-                              updateOrderStatus(order.id, newStatus, order.trackingNumber);
-                              showToast('Статус обновлен', `Заказ ${order.orderNumber} обновлен`, 'success');
+                              handleAdminOrderStatusUpdate(order, newStatus, order.trackingNumber);
+                              showToast('Статус обновлен', `Заказ ${orderRef} обновлен`, 'success');
                             }}
                             className="text-xs font-bold uppercase tracking-wider px-3 py-2 rounded-2xl border border-zinc-300 bg-white hover:border-black outline-none text-zinc-900 cursor-pointer transition-colors"
                           >
@@ -1470,12 +1555,12 @@ export const AdminPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            if (window.confirm(`Удалить заказ №${order.orderNumber}?`)) {
-                              deleteOrder(order.id);
-                              showToast('Заказ удален', `Заказ №${order.orderNumber} удален`, 'info');
+                            if (window.confirm(`Удалить заказ №${orderRef}?`)) {
+                              handleAdminOrderDelete(order);
+                              showToast('Заказ удален', `Заказ №${orderRef} удален`, 'info');
                             }
                           }}
-                          className="p-2 rounded-2xl text-zinc-400 hover:text-black border border-transparent hover:border-zinc-300 transition-colors"
+                          className="p-2 rounded-2xl text-zinc-400 hover:text-black border border-transparent hover:border-zinc-300 transition-colors cursor-pointer"
                           title="Удалить заказ"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1489,40 +1574,42 @@ export const AdminPage: React.FC = () => {
                       <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">
-                            Получатель & Контакты
+                            Получатель и контакты
                           </div>
-                          {(() => {
-                            const ch: ConfirmationChannel = order.confirmationChannel || 'telegram';
-                            return (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-900 text-white text-[10px] font-medium">
-                                <ChannelIcon channel={ch} className="w-3 h-3" />
-                                <span>{CONFIRMATION_CHANNEL_LABELS[ch]}</span>
-                              </span>
-                            );
-                          })()}
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-zinc-200/90 text-zinc-900 text-[11px] font-medium">
+                            <ChannelIcon channel={ch} className="w-4 h-4" />
+                            <span>{CONFIRMATION_CHANNEL_LABELS[ch]}</span>
+                          </span>
                         </div>
-                        <div className="font-bold text-zinc-900 uppercase tracking-wide">{order.recipient.fullName}</div>
+                        <div className="font-bold text-zinc-900 uppercase tracking-wide">
+                          {order.recipient?.fullName || 'Покупатель'}
+                        </div>
                         <div className="flex flex-wrap items-center gap-3 text-zinc-700">
-                          <a href={`tel:${order.recipient.phone}`} className="flex items-center gap-1 hover:text-black font-sans tabular-nums">
-                            <Phone className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>{order.recipient.phone}</span>
-                          </a>
-                          <a
-                            href={`https://wa.me/${order.recipient.phone.replace(/\D/g, '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-2xl bg-emerald-100 text-emerald-900 text-[10px] font-bold uppercase tracking-wider hover:bg-emerald-200 transition-colors"
-                          >
-                            <MessageCircle className="w-3 h-3" />
-                            WhatsApp
-                          </a>
-                          {order.recipient.telegram && (
-                            <span className="text-[11px] text-zinc-600 font-medium">
-                              TG: {order.recipient.telegram}
+                          {order.recipient?.phone && (
+                            <>
+                              <a href={`tel:${order.recipient.phone}`} className="flex items-center gap-1 hover:text-black font-sans tabular-nums">
+                                <Phone className="w-3.5 h-3.5 text-zinc-500" />
+                                <span>{order.recipient.phone}</span>
+                              </a>
+                              <a
+                                href={`https://wa.me/${order.recipient.phone.replace(/\D/g, '')}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-medium hover:bg-emerald-100 transition-colors"
+                              >
+                                <ChannelIcon channel="whatsapp" className="w-3.5 h-3.5" />
+                                <span>WhatsApp</span>
+                              </a>
+                            </>
+                          )}
+                          {order.recipient?.telegram && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-700 font-medium">
+                              <ChannelIcon channel="telegram" className="w-3.5 h-3.5" />
+                              <span>{order.recipient.telegram}</span>
                             </span>
                           )}
                         </div>
-                        {order.recipient.email && (
+                        {order.recipient?.email && (
                           <div className="flex items-center gap-1 text-zinc-500 font-sans tabular-nums text-[11px]">
                             <Mail className="w-3.5 h-3.5 text-zinc-400" />
                             <span>{order.recipient.email}</span>
@@ -1533,15 +1620,15 @@ export const AdminPage: React.FC = () => {
                       {/* Delivery & Tracking */}
                       <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-2">
                         <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">
-                          Доставка и Трек-номер
+                          Доставка и трек-номер
                         </div>
                         <div className="font-bold text-zinc-900 uppercase tracking-wider flex items-center gap-1.5">
                           <Truck className="w-3.5 h-3.5 text-black" />
-                          <span>{order.deliveryMethod}</span>
+                          <span>{deliveryMethod}</span>
                         </div>
                         <div className="flex items-start gap-1.5 text-zinc-600 font-light">
                           <MapPin className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />
-                          <span>{order.recipient.city}, {order.recipient.address}</span>
+                          <span>{[deliveryCity, deliveryAddress].filter(Boolean).join(', ') || 'Адрес не указан'}</span>
                         </div>
 
                         {/* Tracking editor */}
@@ -1558,10 +1645,10 @@ export const AdminPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              updateOrderStatus(order.id, order.status, currentTracking);
+                              handleAdminOrderStatusUpdate(order, order.status, currentTracking);
                               showToast('Трек-номер сохранен', `Трек ${currentTracking} сохранен`, 'success');
                             }}
-                            className="px-4 py-2 bg-black hover:bg-zinc-800 text-white text-[10px] font-bold uppercase tracking-widest rounded-2xl transition-colors shrink-0"
+                            className="px-4 py-2 bg-black hover:bg-zinc-800 text-white text-[10px] font-bold uppercase tracking-widest rounded-2xl transition-colors shrink-0 cursor-pointer"
                           >
                             Сохранить
                           </button>
@@ -1569,53 +1656,82 @@ export const AdminPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {order.recipient.comment && (
+                    {comment && (
                       <div className="text-xs text-zinc-700 bg-zinc-50 p-3 rounded-2xl border border-zinc-200/70 font-light">
-                        <strong className="font-bold uppercase tracking-wider text-[10px] block mb-0.5">Комментарий клиента:</strong> {order.recipient.comment}
+                        <strong className="font-bold uppercase tracking-wider text-[10px] block mb-0.5">Комментарий клиента:</strong> {comment}
                       </div>
                     )}
 
                     {/* Order Items */}
                     <div className="pt-2 border-t border-zinc-100">
                       <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-2">
-                        Товары в заказе ({order.items.length} поз.)
+                        Товары в заказе ({orderItems.length} поз.)
                       </div>
                       <div className="divide-y divide-zinc-100">
-                        {order.items.map((item, idx) => (
-                          <div key={idx} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                            <div className="flex items-center gap-3 min-w-0">
-                              {item.image && (
+                        {orderItems.map((item, idx) => {
+                          const qty = Number(item.quantity ?? (item as unknown as { qty?: number }).qty ?? 1) || 1;
+                          const vol = item.volumeLabel || item.volume || '';
+                          const unitPrice = Number(item.price) || 0;
+                          return (
+                            <div key={idx} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                              <div className="flex items-center gap-3 min-w-0">
                                 <img
-                                  src={item.image}
+                                  src={item.image || '/assets/placeholder-product.svg'}
                                   alt=""
-                                  className="w-10 h-12 object-cover rounded-2xl border border-zinc-200/70 shrink-0"
+                                  className="w-10 h-12 object-contain bg-zinc-50 rounded-xl border border-zinc-200/70 p-1 shrink-0"
+                                  onError={e => {
+                                    e.currentTarget.onerror = null;
+                                    e.currentTarget.src = '/assets/placeholder-product.svg';
+                                  }}
                                 />
-                              )}
-                              <div className="truncate">
-                                <div className="font-bold text-zinc-900 truncate uppercase tracking-tight">
-                                  {item.brand} — {item.name}
-                                </div>
-                                <div className="text-[11px] text-zinc-500 uppercase tracking-wider">
-                                  {item.volumeLabel} × {item.quantity} шт.
+                                <div className="truncate">
+                                  <div className="font-bold text-zinc-900 truncate uppercase tracking-tight">
+                                    {item.brand ? `${item.brand} — ` : ''}{item.name}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-500 tabular-nums">
+                                    {vol ? `${vol} · ` : ''}{qty} шт. × {unitPrice.toLocaleString('ru-RU')} ₽
+                                  </div>
                                 </div>
                               </div>
+                              <div className="font-bold text-zinc-900 shrink-0 tabular-nums">
+                                {(unitPrice * qty).toLocaleString('ru-RU')} ₽
+                              </div>
                             </div>
-                            <div className="font-bold text-zinc-900 shrink-0">
-                              {(item.price * item.quantity).toLocaleString('ru-RU')} ₽
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
-                      <div className="pt-3 mt-2 border-t border-zinc-100 flex items-center justify-between text-xs sm:text-sm font-bold text-zinc-950">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-normal text-zinc-500 uppercase tracking-wider text-[11px]">Способ оплаты:</span>
-                          <span className="text-xs text-zinc-900 font-bold uppercase tracking-wider bg-zinc-100 px-2.5 py-1 rounded-2xl border border-zinc-200/70">
+                      <div className="pt-3 mt-2 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-end justify-between gap-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-zinc-500 font-light">Способ оплаты:</span>
+                          <span className="text-zinc-900 font-medium bg-zinc-100 px-2.5 py-1 rounded-full border border-zinc-200/70">
                             {order.paymentMethod || 'СБП / Онлайн'}
                           </span>
+                          {order.promoCode && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+                              <Tag className="w-3 h-3" />
+                              <span>{order.promoCode}</span>
+                            </span>
+                          )}
                         </div>
-                        <div className="text-base sm:text-lg font-medium text-zinc-950 tracking-tight">
-                          Итого: {order.totalAmount.toLocaleString('ru-RU')} ₽
+                        <div className="text-right space-y-0.5 tabular-nums">
+                          {(promoDiscount > 0 || bonusUsed > 0 || deliveryCost > 0) && (
+                            <div className="text-[11px] text-zinc-500 font-light flex flex-wrap justify-end gap-x-3">
+                              <span>Товары: {subtotal.toLocaleString('ru-RU')} ₽</span>
+                              {promoDiscount > 0 && (
+                                <span className="text-emerald-700">Скидка: −{promoDiscount.toLocaleString('ru-RU')} ₽</span>
+                              )}
+                              {bonusUsed > 0 && (
+                                <span className="text-amber-700">Бонусы: −{bonusUsed.toLocaleString('ru-RU')} ₽</span>
+                              )}
+                              {deliveryCost > 0 && (
+                                <span>Доставка: {deliveryCost.toLocaleString('ru-RU')} ₽</span>
+                              )}
+                            </div>
+                          )}
+                          <div className="text-base sm:text-lg font-medium text-zinc-950 tracking-tight">
+                            Итого: {total.toLocaleString('ru-RU')} ₽
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1770,8 +1886,12 @@ export const AdminPage: React.FC = () => {
                     .map(u => {
                       const isSelected = selectedUserIds.includes(u.id);
                       return (
-                        <tr key={u.id} className={`hover:bg-zinc-50/80 transition-colors ${isSelected ? 'bg-zinc-50/60' : ''}`}>
-                          <td className="py-3.5 px-4 text-center">
+                        <tr
+                          key={u.id}
+                          onClick={() => setViewingUserOrders(u)}
+                          className={`hover:bg-zinc-50/90 transition-colors cursor-pointer ${isSelected ? 'bg-zinc-50/60' : ''}`}
+                        >
+                          <td className="py-3.5 px-4 text-center" onClick={e => e.stopPropagation()}>
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -1817,23 +1937,34 @@ export const AdminPage: React.FC = () => {
                               </span>
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right font-medium text-zinc-900">{u.orders_count || 0}</td>
+                          <td className="py-3.5 px-4 text-right font-medium text-zinc-900 tabular-nums">{u.orders_count || 0}</td>
                           <td className="py-3.5 px-4 text-right font-medium text-zinc-950 font-sans tabular-nums">
                             {(u.total_spent || 0).toLocaleString('ru-RU')} ₽
                           </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTargetSingleUser(u);
-                                setIsAwardModalOpen(true);
-                              }}
-                              className="px-3 py-1.5 rounded-full border border-zinc-200 hover:border-black hover:bg-black hover:text-white text-[11px] font-medium transition-all inline-flex items-center gap-1 cursor-pointer"
-                              title="Начислить баллы этому клиенту"
-                            >
-                              <Gift className="w-3 h-3" />
-                              <span>+ Баллы</span>
-                            </button>
+                          <td className="py-3.5 px-4 text-right" onClick={e => e.stopPropagation()}>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingUserOrders(u)}
+                                className="px-3 py-1.5 rounded-full bg-zinc-950 text-white hover:bg-zinc-800 text-[11px] font-medium transition-all inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                                title="Открыть все заказы клиента"
+                              >
+                                <ShoppingBag className="w-3 h-3" />
+                                <span>Заказы ({u.orders_count || 0})</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTargetSingleUser(u);
+                                  setIsAwardModalOpen(true);
+                                }}
+                                className="px-3 py-1.5 rounded-full border border-zinc-200 hover:border-black hover:bg-black hover:text-white text-[11px] font-medium transition-all inline-flex items-center gap-1 cursor-pointer"
+                                title="Начислить баллы этому клиенту"
+                              >
+                                <Gift className="w-3 h-3" />
+                                <span>+ Баллы</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -3507,6 +3638,22 @@ export const AdminPage: React.FC = () => {
         Импорт прайса: положите CSV в <code>data/source/price-list.csv</code> и выполните{' '}
         <code>npm run import:catalog</code>. Перезапуск API подхватит новый файл.
       </p>
+
+      <AdminUserOrdersModal
+        user={viewingUserOrders}
+        adminToken={token || safeGetItem('maison_auth_token') || safeGetItem(TOKEN_KEY) || ''}
+        onClose={() => setViewingUserOrders(null)}
+        onOrderUpdated={updatedOrder => {
+          setServerOrders(prev => {
+            const exists = prev.some(item => item.id === updatedOrder.id);
+            return exists
+              ? prev.map(item => (item.id === updatedOrder.id ? { ...item, ...updatedOrder } : item))
+              : [updatedOrder, ...prev];
+          });
+          updateOrderStatus(updatedOrder.id, updatedOrder.status, updatedOrder.trackingNumber);
+        }}
+        showToast={showToast}
+      />
     </div>
   );
 };

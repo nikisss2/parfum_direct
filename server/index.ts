@@ -37,15 +37,19 @@ import {
   toClientUser,
   createOrderInDb,
   normalizeConfirmationChannel,
+  doesOrderBelongToUser,
   getUserOrdersFromDb,
+  getOrderByRefForUser,
   getAllOrdersFromDb,
   updateOrderStatusInDb,
   deleteOrderInDb,
   getAllUsersForAdmin,
+  getAdminUserOrders,
   getAdminStats,
   getSecurityAudit,
   ensureAdminAccount,
   findOrderForTracking,
+  type FormattedOrder,
   getOrCreateBonusCard,
   addBonusPoints,
   useBonusPoints,
@@ -860,11 +864,127 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
   }
 });
 
+function maskName(name?: string): string {
+  const clean = (name || '').trim();
+  if (!clean) return 'Покупатель';
+  return clean
+    .split(/\s+/)
+    .map(part => (part.length <= 1 ? `${part}***` : `${part.charAt(0)}***`))
+    .join(' ');
+}
+
+function maskPhone(phone?: string): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length < 4) return '';
+  const tail = digits.slice(-4);
+  return `+7 (***) ***-${tail.slice(0, 2)}-${tail.slice(2)}`;
+}
+
+function maskEmail(email?: string): string {
+  const clean = (email || '').trim();
+  const at = clean.indexOf('@');
+  if (at <= 0) return '';
+  return `${clean.charAt(0)}***${clean.slice(at)}`;
+}
+
+function maskTelegram(handle?: string): string | undefined {
+  const clean = (handle || '').trim();
+  if (!clean || clean === '@') return undefined;
+  const bare = clean.replace(/^@+/, '');
+  return bare ? `@${bare.charAt(0)}***` : undefined;
+}
+
+function formatTrackedOrderResponse(order: FormattedOrder, isOwnerOrAdmin: boolean) {
+  const city = order.recipient?.city || 'Россия';
+  const items = (order.items || []).map(it => ({
+    name: it.name,
+    brand: it.brand,
+    volumeLabel: it.volumeLabel,
+    volume: it.volume,
+    quantity: it.quantity,
+    price: it.price,
+    image: it.image,
+  }));
+
+  if (isOwnerOrAdmin) {
+    return {
+      ...order,
+      items,
+      itemsCount: items.length,
+      city,
+      address: order.recipient?.address || 'Пункт выдачи',
+      recipientName: order.recipient?.fullName || 'Покупатель',
+      isMasked: false,
+      isOwner: true,
+    };
+  }
+
+  const maskedName = maskName(order.recipient?.fullName);
+  const maskedAddress = order.recipient?.address
+    ? `${city}, пункт выдачи заказа`
+    : 'Пункт выдачи';
+  const maskedTelegram = maskTelegram(order.recipient?.telegram);
+
+  return {
+    id: order.id,
+    orderNumber: order.orderNumber,
+    date: order.date,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    status: order.status,
+    statusLabel: order.statusLabel,
+    trackingNumber: order.trackingNumber,
+    deliveryMethod: order.deliveryMethod,
+    deliveryPrice: order.deliveryPrice,
+    deliveryCost: order.deliveryCost,
+    paymentMethod: order.paymentMethod,
+    confirmationChannel: order.confirmationChannel,
+    subtotal: order.subtotal,
+    discount: order.discount,
+    bonusUsed: order.bonusUsed,
+    totalAmount: order.totalAmount,
+    total: order.total,
+    promoCode: order.promoCode,
+    isPaid: order.isPaid,
+    paidAt: order.paidAt,
+    itemsCount: items.length,
+    items,
+    city,
+    address: maskedAddress,
+    recipientName: maskedName,
+    recipient: {
+      fullName: maskedName,
+      phone: maskPhone(order.recipient?.phone),
+      email: maskEmail(order.recipient?.email),
+      ...(maskedTelegram ? { telegram: maskedTelegram } : {}),
+      city,
+      address: maskedAddress,
+    },
+    delivery: {
+      method: order.deliveryMethod,
+      city,
+      address: maskedAddress,
+    },
+    isMasked: true,
+    isOwner: false,
+  };
+}
+
 // Защита доступа к истории заказов (только авторизованный владелец аккаунта)
 app.get('/api/user/orders', authUser, (req, res) => {
   const user = (req as any).user;
-  const orders = getUserOrdersFromDb(user.id, user.email);
+  const orders = getUserOrdersFromDb(user.id, user.email, user.phone);
   res.json({ ok: true, orders });
+});
+
+app.get('/api/user/orders/:orderRef', authUser, (req, res) => {
+  const user = (req as any).user;
+  const order = getOrderByRefForUser(req.params.orderRef, user);
+  if (!order) {
+    res.status(404).json({ ok: false, error: 'Заказ не найден' });
+    return;
+  }
+  res.json({ ok: true, order });
 });
 
 // Публичный трекер заказов для клиентов с защитой от перебора (Rate Limit 15/мин) и маскировкой ПДн
@@ -879,31 +999,26 @@ app.get('/api/orders/track', trackLimiter, (req, res) => {
     res.status(404).json({ ok: false, error: 'Заказ не найден. Проверьте номер или свяжитесь с менеджером: Telegram @nikisss2 или +7 (912) 287-94-86' });
     return;
   }
+
+  const adminToken = req.headers['x-admin-token'] as string | undefined;
+  const authToken = (req.headers.authorization?.replace(/^Bearer\s+/i, '') ||
+    req.headers['x-auth-token']) as string | undefined;
+
+  let isOwnerOrAdmin = safeCompareStrings(adminToken, ADMIN_TOKEN);
+  if (!isOwnerOrAdmin && authToken) {
+    if (safeCompareStrings(authToken, ADMIN_TOKEN)) {
+      isOwnerOrAdmin = true;
+    } else {
+      const sessionUser = validateSession(authToken);
+      if (sessionUser && doesOrderBelongToUser(order, sessionUser)) {
+        isOwnerOrAdmin = true;
+      }
+    }
+  }
+
   res.json({
     ok: true,
-    order: {
-      orderNumber: order.orderNumber,
-      date: order.date,
-      createdAt: order.createdAt,
-      status: order.status,
-      statusLabel: order.statusLabel,
-      trackingNumber: order.trackingNumber,
-      deliveryMethod: order.deliveryMethod,
-      deliveryPrice: order.deliveryPrice,
-      confirmationChannel: order.confirmationChannel,
-      totalAmount: order.totalAmount,
-      itemsCount: order.items?.length || 0,
-      items: order.items?.map((it: any) => ({
-        name: it.name,
-        brand: it.brand,
-        volumeLabel: it.volumeLabel,
-        quantity: it.quantity,
-        price: it.price,
-      })),
-      city: order.recipient?.city || 'Россия',
-      address: order.recipient?.address ? `${order.recipient.city || ''}, пункт выдачи заказа` : 'Пункт выдачи',
-      recipientName: order.recipient?.fullName ? `${order.recipient.fullName.charAt(0)}***` : 'Покупатель',
-    },
+    order: formatTrackedOrderResponse(order, isOwnerOrAdmin),
   });
 });
 
@@ -914,7 +1029,11 @@ app.get('/api/orders/track', trackLimiter, (req, res) => {
 app.get('/api/admin/orders', authAdmin, (req, res) => {
   const limit = Number(req.query.limit) || 200;
   const status = req.query.status as string | undefined;
-  const orders = getAllOrdersFromDb(limit, status);
+  const userId = req.query.userId as string | undefined;
+  const email = req.query.email as string | undefined;
+  const phone = req.query.phone as string | undefined;
+  const q = req.query.q as string | undefined;
+  const orders = getAllOrdersFromDb(limit, status, { userId, email, phone, q });
   res.json({ ok: true, orders });
 });
 
@@ -939,6 +1058,15 @@ app.delete('/api/admin/orders/:id', authAdmin, (req, res) => {
 app.get('/api/admin/users', authAdmin, (_req, res) => {
   const users = getAllUsersForAdmin();
   res.json({ ok: true, users });
+});
+
+app.get('/api/admin/users/:userId/orders', authAdmin, (req, res) => {
+  const result = getAdminUserOrders(req.params.userId);
+  if (!result) {
+    res.status(404).json({ ok: false, error: 'Пользователь не найден' });
+    return;
+  }
+  res.json({ ok: true, ...result });
 });
 
 app.post('/api/admin/loyalty/award', authAdmin, (req, res) => {

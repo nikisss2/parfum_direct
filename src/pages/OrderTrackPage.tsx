@@ -326,7 +326,7 @@ export const OrderTrackPage: React.FC = () => {
                 rel="noopener noreferrer"
                 className="pill-btn-black py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal flex items-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
               >
-                <ChannelIcon channel="telegram" className="w-3.5 h-3.5" />
+                <ChannelIcon channel="telegram" className="w-[18px] h-[18px]" />
                 <span>Telegram</span>
               </a>
 
@@ -336,7 +336,7 @@ export const OrderTrackPage: React.FC = () => {
                 rel="noopener noreferrer"
                 className="pill-btn-outline py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal bg-white flex items-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
               >
-                <ChannelIcon channel="whatsapp" className="w-3.5 h-3.5" />
+                <ChannelIcon channel="whatsapp" className="w-[18px] h-[18px]" />
                 <span>WhatsApp</span>
               </a>
 
@@ -344,7 +344,7 @@ export const OrderTrackPage: React.FC = () => {
                 href={`mailto:${STORE_EMAIL}?subject=${encodeURIComponent(`Статус заказа №${order.orderNumber} — Maison Arôme`)}&body=${encodeURIComponent(`Здравствуйте! Хочу уточнить статус заказа №${order.orderNumber}.`)}`}
                 className="pill-btn-outline py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal bg-white flex items-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
               >
-                <ChannelIcon channel="email" className="w-3.5 h-3.5" />
+                <ChannelIcon channel="email" className="w-[18px] h-[18px]" />
                 <span>Почта</span>
               </a>
 
