@@ -72,6 +72,16 @@ export interface OrderItem {
 
 export type OrderStatus = 'paid' | 'assembling' | 'sent' | 'delivered' | 'cancelled';
 
+export type ConfirmationChannel = 'telegram' | 'whatsapp' | 'max' | 'email' | 'sms';
+
+export const CONFIRMATION_CHANNEL_LABELS: Record<ConfirmationChannel, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  max: 'MAX',
+  email: 'Почта (Email)',
+  sms: 'SMS / Телефон',
+};
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -87,6 +97,7 @@ export interface Order {
   statusLabel: string;
   trackingNumber?: string;
   paymentMethod: string;
+  confirmationChannel?: ConfirmationChannel;
   isPaid: boolean;
   paidAt?: string;
   recipient: {

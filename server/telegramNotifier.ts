@@ -136,6 +136,32 @@ export async function sendTelegramMessage(
   return { ok: sentAtLeastOne, error: sentAtLeastOne ? undefined : lastError };
 }
 
+const CHANNEL_DISPLAY: Record<string, string> = {
+  telegram: '✈️ Telegram',
+  whatsapp: '💚 WhatsApp',
+  max: '💬 MAX',
+  email: '✉️ Почта (Email)',
+  sms: '📱 SMS / Телефон',
+};
+
+export function formatConfirmationChannelDisplay(channel?: unknown): string {
+  const key = typeof channel === 'string' ? channel.trim().toLowerCase() : 'telegram';
+  return CHANNEL_DISPLAY[key] || CHANNEL_DISPLAY.telegram;
+}
+
+export function formatWhatsAppUrl(phone?: string): string | null {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return null;
+  let normalized = digits;
+  if (digits.length === 11 && digits.startsWith('8')) {
+    normalized = `7${digits.slice(1)}`;
+  } else if (digits.length === 10 && digits.startsWith('9')) {
+    normalized = `7${digits}`;
+  }
+  if (normalized.length < 10 || normalized.length > 15) return null;
+  return `https://wa.me/${normalized}`;
+}
+
 export function formatOrderHtml(order: any): { text: string; buttons: { text: string; url?: string; callback_data?: string }[][] } {
   const items = (order.items || [])
     .map(
@@ -145,13 +171,27 @@ export function formatOrderHtml(order: any): { text: string; buttons: { text: st
     )
     .join('\n');
 
+  const rawChannel = typeof order.confirmationChannel === 'string'
+    ? order.confirmationChannel.trim().toLowerCase()
+    : 'telegram';
+  const channelDisplay = formatConfirmationChannelDisplay(rawChannel);
+  const rawTelegram = (order.recipient?.telegram || '').trim();
+  const clientTg = rawTelegram.replace(/^@+/, '').trim();
+  const waUrl = formatWhatsAppUrl(order.recipient?.phone);
+
+  const telegramLine = clientTg
+    ? `💬 <b>Telegram:</b> ${escapeHtml(rawTelegram.startsWith('@') ? rawTelegram : `@${clientTg}`)}\n`
+    : rawChannel === 'telegram'
+      ? `💬 <b>Telegram:</b> Не указан\n`
+      : '';
+
   const text =
 `🛍 <b>НОВЫЙ ЗАКАЗ №${escapeHtml(order.orderNumber || '')}</b>
 ━━━━━━━━━━━━━━━━━━━━
+🔔 <b>Канал подтверждения:</b> ${escapeHtml(channelDisplay)}
 👤 <b>Покупатель:</b> ${escapeHtml(order.recipient?.fullName || 'Не указано')}
 📱 <b>Телефон:</b> <code>${escapeHtml(order.recipient?.phone || 'Не указан')}</code>
-💬 <b>Telegram:</b> ${escapeHtml(order.recipient?.telegram || 'Не указан')}
-${order.recipient?.email ? `✉️ <b>Email:</b> ${escapeHtml(order.recipient.email)}\n` : ''}📍 <b>Город:</b> ${escapeHtml(order.recipient?.city || 'Не указан')}
+${telegramLine}${order.recipient?.email ? `✉️ <b>Email:</b> <code>${escapeHtml(order.recipient.email)}</code>\n` : ''}📍 <b>Город:</b> ${escapeHtml(order.recipient?.city || 'Не указан')}
 🚚 <b>Доставка:</b> ${escapeHtml(order.deliveryMethod || 'СДЭК')}
 🏠 <b>Адрес / ПВЗ:</b> <code>${escapeHtml(order.recipient?.address || '')}</code>
 ${order.recipient?.comment ? `📝 <b>Комментарий:</b> <i>${escapeHtml(order.recipient.comment)}</i>\n` : ''}
@@ -165,12 +205,16 @@ ${order.discount ? `🏷 <b>Скидка:</b> -${Number(order.discount).toLocale
 💳 <b>Предоплата:</b> 30% согласовывается менеджером`;
 
   const buttons: { text: string; url?: string; callback_data?: string }[][] = [];
-  const clientTg = (order.recipient?.telegram || '').replace('@', '').trim();
-  const phone = (order.recipient?.phone || '').replace(/\D/g, '');
-
   const row1: { text: string; url: string }[] = [];
+
+  if (rawChannel === 'whatsapp' && waUrl) {
+    row1.push({ text: '💚 Написать в WhatsApp', url: waUrl });
+  }
   if (clientTg) {
     row1.push({ text: `💬 Клиент @${clientTg}`, url: `https://t.me/${clientTg}` });
+  }
+  if (rawChannel !== 'whatsapp' && waUrl) {
+    row1.push({ text: '💚 WhatsApp', url: waUrl });
   }
   if (row1.length) {
     buttons.push(row1);

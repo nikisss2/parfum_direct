@@ -1,6 +1,7 @@
 import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { CONFIRMATION_CHANNEL_LABELS, normalizeConfirmationChannel } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -71,6 +72,8 @@ export async function syncOrderToSpreadsheets(order: any): Promise<void> {
           date: order.createdAt || new Date().toISOString(),
           customerName: order.recipient?.fullName || order.customer_name || 'Покупатель',
           phone: order.recipient?.phone || order.customer_phone || '',
+          confirmationChannel: normalizeConfirmationChannel(order.confirmationChannel),
+          confirmationChannelLabel: CONFIRMATION_CHANNEL_LABELS[normalizeConfirmationChannel(order.confirmationChannel)],
           telegram: order.recipient?.telegram || '',
           email: order.recipient?.email || order.customer_email || '',
           city: order.recipient?.city || '',

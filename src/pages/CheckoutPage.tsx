@@ -1,28 +1,35 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { safeGetItem, safeSetItem } from '../utils/storage';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useShop } from '../context/ShopContext';
 import {
-  Truck,
   ShieldCheck,
   CheckCircle2,
-  ArrowRight,
   ArrowLeft,
   MapPin,
   Check,
-  Gift,
   Building,
-  Send,
-  Copy,
   Camera,
-  MessageSquare,
-  AlertCircle,
-  Coins
+  Coins,
 } from 'lucide-react';
-import { SavedAddress } from '../types';
+import {
+  ConfirmationChannel,
+  CONFIRMATION_CHANNEL_LABELS,
+  SavedAddress,
+} from '../types';
 import { PvzPoint, INITIAL_PVZ_DATABASE } from '../data/pvzData';
+import { ChannelIcon } from '../components/ChannelIcon';
+import {
+  CONFIRMATION_CHANNELS,
+  CONFIRMATION_CHANNELS_MAP,
+  STORE_TELEGRAM,
+  buildChannelDeepLink,
+  copyTextToClipboard,
+  openChannelLink,
+} from '../utils/confirmationChannels';
 
-export const TELEGRAM_MANAGER_USERNAME = 'nikisss2'; // Telegram юзернейм для связи (без @)
+export const TELEGRAM_MANAGER_USERNAME = STORE_TELEGRAM;
 
 interface CityData {
   name: string;
@@ -156,10 +163,12 @@ export const CheckoutPage: React.FC = () => {
   const appliedPromoCode = (location.state as any)?.promoCode || '';
 
   // Form states
+  const [confirmationChannel, setConfirmationChannel] = useState<ConfirmationChannel>('telegram');
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [telegram, setTelegram] = useState('');
   const [email, setEmail] = useState(user?.email || '');
+  const selectedChannelMeta = CONFIRMATION_CHANNELS_MAP[confirmationChannel];
   const [city, setCity] = useState(() => {
     return safeGetItem('user_city') || user?.city || 'Москва';
   });
@@ -338,14 +347,37 @@ export const CheckoutPage: React.FC = () => {
   const appliedBonusPoints = useBonusPoints ? maxBonusRedeemable : 0;
   const finalTotal = Math.max(0, cartTotalPrice - discountAmount - appliedBonusPoints);
 
+  const handleSelectChannel = (channel: ConfirmationChannel) => {
+    setConfirmationChannel(channel);
+    setErrors(prev => {
+      if (!prev.telegram && !prev.email) return prev;
+      const next = { ...prev };
+      if (channel !== 'telegram') delete next.telegram;
+      if (channel !== 'email') delete next.email;
+      return next;
+    });
+  };
+
   const validate = () => {
     const errs: Record<string, string> = {};
     if (!fullName.trim()) errs.fullName = 'Укажите ваше имя и фамилию';
-    if (!phone.trim() || phone.length < 8) errs.phone = 'Укажите действующий телефон';
-    if (!telegram.trim()) errs.telegram = 'Укажите ник в Telegram (@username или номер)';
+    if (!phone.trim() || phone.replace(/\D/g, '').length < 8) {
+      errs.phone = 'Укажите действующий номер телефона';
+    }
+    if (confirmationChannel === 'telegram' && !telegram.trim()) {
+      errs.telegram = 'Укажите ник в Telegram (@username или номер)';
+    }
+    if (confirmationChannel === 'email') {
+      const trimmedEmail = email.trim();
+      if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        errs.email = 'Укажите корректный Email для подтверждения заказа';
+      }
+    }
     if (!city.trim()) errs.city = 'Укажите ваш город';
-    if (!address.trim()) errs.address = 'Укажите адрес ПВЗ или улицу/дом';
-    if (!agreeTerms) errs.terms = 'Необходимо подтвердить согласие с Пользовательским соглашением и Офертой';
+    if (!address.trim()) errs.address = 'Укажите адрес ПВЗ или улицу и дом';
+    if (!agreeTerms) {
+      errs.terms = 'Подтвердите согласие с Пользовательским соглашением и Офертой';
+    }
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -355,11 +387,13 @@ export const CheckoutPage: React.FC = () => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const cleanTelegram = telegram.trim().startsWith('@')
-      ? telegram.trim()
-      : `@${telegram.trim()}`;
+    const rawTelegram = telegram.trim();
+    const cleanTelegram = rawTelegram
+      ? rawTelegram.startsWith('@')
+        ? rawTelegram
+        : `@${rawTelegram}`
+      : undefined;
 
-    // 1. Build items list
     const orderItems = cart.map(item => ({
       name: item.name,
       brand: item.brand,
@@ -369,18 +403,21 @@ export const CheckoutPage: React.FC = () => {
       image: item.image,
     }));
 
-    // 2. Save address to profile if checked
     if (user && saveAddressToProfile) {
       addSavedAddress({
         label: `${selectedDelivery.name} (${city})`,
-        type: selectedDelivery.id === 'cdek' ? 'cdek_pvz' : selectedDelivery.id === 'yandex' ? 'yandex_pvz' : 'ozon_pvz',
+        type:
+          selectedDelivery.id === 'cdek'
+            ? 'cdek_pvz'
+            : selectedDelivery.id === 'yandex'
+            ? 'yandex_pvz'
+            : 'ozon_pvz',
         city,
         address,
         isDefault: false,
       });
     }
 
-    // 3. Register order in database
     const newOrder = createOrder({
       items: orderItems,
       totalAmount: finalTotal,
@@ -388,12 +425,13 @@ export const CheckoutPage: React.FC = () => {
       promoCode: appliedPromoCode || undefined,
       deliveryMethod: `${selectedDelivery.name}${isFreeShipping ? ' (Бесплатно от 25 000 ₽)' : ''}`,
       deliveryPrice: 0,
-      paymentMethod: 'Оплата в Telegram (СБП / перевод)',
+      paymentMethod: selectedChannelMeta.paymentMethodLabel,
+      confirmationChannel,
       isPaid: false,
       recipient: {
         fullName: fullName.trim(),
         phone: phone.trim(),
-        telegram: cleanTelegram,
+        ...(cleanTelegram ? { telegram: cleanTelegram } : {}),
         email: email.trim(),
         city: `${city.trim()} (${cityDeliveryDays})`,
         address: address.trim(),
@@ -401,7 +439,6 @@ export const CheckoutPage: React.FC = () => {
       },
     });
 
-    // 3.1 Deduct bonus points if used
     if (appliedBonusPoints > 0 && user?.id) {
       const token = safeGetItem('maison_auth_token') || '';
       fetch('/api/loyalty/use', {
@@ -414,14 +451,12 @@ export const CheckoutPage: React.FC = () => {
       }).catch(err => console.warn('Bonus redemption error:', err));
     }
 
-    // 3.2 Send automated Telegram notification directly to admin PM
     fetch('/api/orders/notify-telegram', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newOrder),
     }).catch(err => console.warn('Telegram notification error:', err));
 
-    // 4. Construct formatted text for Telegram
     const itemsFormatted = cart
       .map(
         (it, idx) =>
@@ -429,180 +464,335 @@ export const CheckoutPage: React.FC = () => {
       )
       .join('\n');
 
-    const formattedOrderText = `🛍️ НОВЫЙ ЗАКАЗ №${newOrder.orderNumber}
+    const contactLines = [
+      `Покупатель: ${fullName.trim()}`,
+      `Телефон: ${phone.trim()}`,
+      ...(cleanTelegram ? [`Telegram: ${cleanTelegram}`] : []),
+      ...(email.trim() ? [`Email: ${email.trim()}`] : []),
+      `Способ подтверждения: ${CONFIRMATION_CHANNEL_LABELS[confirmationChannel]}`,
+      `Город: ${city.trim()} (${cityDeliveryDays})`,
+      `Доставка: ${selectedDelivery.name} (${isFreeShipping ? 'Бесплатно от 25 000 ₽ до 2 500 км от МСК' : 'от 0 ₽ по тарифам ТК'})`,
+      `Адрес ПВЗ / доставки: ${address.trim()}`,
+      ...(comment.trim() ? [`Комментарий: ${comment.trim()}`] : []),
+    ].join('\n');
+
+    const summaryLines = [
+      `Товары: ${cartTotalPrice.toLocaleString('ru-RU')} ₽`,
+      ...(discountAmount > 0 ? [`Скидка: -${discountAmount.toLocaleString('ru-RU')} ₽`] : []),
+      ...(appliedBonusPoints > 0 ? [`Списание бонусов: -${appliedBonusPoints.toLocaleString('ru-RU')} ₽`] : []),
+      `Доставка: ${isFreeShipping ? '0 ₽ (Бесплатно от 25 000 ₽)' : 'от 0 ₽ (по тарифам ТК, склад в Москве)'}`,
+      `ИТОГО К ОПЛАТЕ: ${finalTotal.toLocaleString('ru-RU')} ₽`,
+    ].join('\n');
+
+    const formattedOrderText = `НОВЫЙ ЗАКАЗ №${newOrder.orderNumber}
 MAISON ARÔME (maisonarome.ru)
 
-👤 Покупатель: ${fullName.trim()}
-📱 Телефон: ${phone.trim()}
-💬 Telegram: ${cleanTelegram}
-${email.trim() ? `✉️ Email: ${email.trim()}\n` : ''}📍 Город: ${city.trim()} (${cityDeliveryDays})
-🚚 Доставка: ${selectedDelivery.name} (${isFreeShipping ? 'Бесплатно от 25 000 ₽ (до 2 500 км от МСК)' : 'от 0 ₽ по тарифам ТК'})
-🏠 Адрес ПВЗ / доставки: ${address.trim()}
-${comment.trim() ? `📝 Комментарий: ${comment.trim()}\n` : ''}
-🛒 СОСТАВ ЗАКАЗА:
+${contactLines}
+
+СОСТАВ ЗАКАЗА:
 ${itemsFormatted}
 
-💵 Товары: ${cartTotalPrice.toLocaleString('ru-RU')} ₽
-${discountAmount > 0 ? `🏷️ Скидка: -${discountAmount.toLocaleString('ru-RU')} ₽\n` : ''}${appliedBonusPoints > 0 ? `💎 Списание бонусов: -${appliedBonusPoints.toLocaleString('ru-RU')} ₽\n` : ''}🚚 Доставка: ${isFreeShipping ? '0 ₽ (Бесплатно от 25 000 ₽)' : 'от 0 ₽ (по тарифам ТК, склад в Москве)'}
-💰 ИТОГО: ${finalTotal.toLocaleString('ru-RU')} ₽
+${summaryLines}
 
 Прошу подтвердить наличие позиций, выслать фото флаконов перед отправкой и направить реквизиты для оплаты.`;
 
-    // 5. Copy to clipboard
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(formattedOrderText);
-      }
-    } catch (err) {
-      console.warn('Clipboard write failed:', err);
-    }
+    const copied = await copyTextToClipboard(formattedOrderText);
 
-    // 6. Open Telegram chat with pre-filled message text
-    const telegramLink = `https://t.me/${TELEGRAM_MANAGER_USERNAME}?text=${encodeURIComponent(formattedOrderText)}`;
-    window.open(telegramLink, '_blank');
+    const channelUrl = buildChannelDeepLink(
+      confirmationChannel,
+      formattedOrderText,
+      newOrder.orderNumber
+    );
+    openChannelLink(confirmationChannel, channelUrl);
 
-    // 7. Redirect to OrderSuccessPage
     navigate(`/order-success/${newOrder.orderNumber}`, {
       state: {
         order: newOrder,
+        orderId: newOrder.orderNumber,
         orderText: formattedOrderText,
-        copied: true,
+        confirmationChannel,
+        total: finalTotal,
+        recipient: newOrder.recipient,
+        copied,
       },
     });
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-      {/* Back button & Title */}
-      <div className="mb-8">
-        <Link
-          to="/cart"
-          className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-black transition-colors mb-3 font-light"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Вернуться в корзину</span>
-        </Link>
-        <span className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400 block mb-1">
-          Maison Arôme Concierge
-        </span>
-        <h1 className="text-2xl sm:text-4xl font-light text-zinc-950 tracking-tight">
-          Оформление заказа
-        </h1>
-        <div className="text-xs text-zinc-500 mt-1 font-light text-delicate">
-          Прямое согласование, фотоконтроль флаконов перед отправкой и бережная доставка
+    <MotionConfig reducedMotion="user">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        <div className="mb-8">
+          <Link
+            to="/cart"
+            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-black transition-colors mb-3 font-light"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Вернуться в корзину</span>
+          </Link>
+          <h1 className="text-2xl sm:text-4xl font-light text-zinc-950 tracking-tight">
+            Оформление заказа
+          </h1>
         </div>
-      </div>
 
-      {/* Trust & Flow Explainer Banner */}
-      <div className="mb-8 p-5 sm:p-6 bg-[#F7F7F8] border border-zinc-200/70 rounded-[28px] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-9 h-9 rounded-full bg-black text-white flex items-center justify-center shrink-0 shadow-2xs">
-            <Send className="w-4 h-4 text-white" />
-          </div>
-          <div>
-            <div className="text-xs font-medium text-zinc-950">
-              Как работает согласование заказа:
-            </div>
-            <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed font-light text-delicate">
-              После нажатия <strong>«Оформить заказ в Telegram»</strong> данные заказа автоматически откроются в диалоге с нами. Мы пришлем подробный фотоотчет собранных флаконов и согласуем удобное время доставки.
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <form onSubmit={handleOrderSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Left Columns: Form Fields */}
-        <div className="lg:col-span-2 space-y-6 sm:space-y-8">
-          {/* Section 1: Контакты получателя */}
-          <div className="p-6 sm:p-8 rounded-[28px] sm:rounded-[32px] bg-white border border-zinc-200/70 space-y-5 shadow-2xs">
-            <h2 className="text-xs font-normal uppercase tracking-[0.16em] text-zinc-950 flex items-center gap-2.5">
-              <span className="w-5 h-5 rounded-full bg-black text-white text-[10px] flex items-center justify-center font-medium">
-                1
-              </span>
-              <span>Данные получателя</span>
-            </h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[11px] font-normal uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
-                  Имя и Фамилия *
-                </label>
-                <input
-                  type="text"
-                  placeholder="Иван Иванов"
-                  value={fullName}
-                  onChange={e => setFullName(e.target.value)}
-                  className={`w-full text-xs px-4 py-3 rounded-full border outline-none font-light transition-all ${
-                    errors.fullName ? 'border-rose-500 bg-rose-50/50' : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
-                  }`}
-                />
-                {errors.fullName && <div className="text-[11px] text-rose-600 mt-1 pl-3">{errors.fullName}</div>}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-normal uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
-                  Номер телефона *
-                </label>
-                <input
-                  type="tel"
-                  placeholder="+7 (999) 000-00-00"
-                  value={phone}
-                  onChange={e => setPhone(e.target.value)}
-                  className={`w-full text-xs px-4 py-3 rounded-full border outline-none font-light tabular-nums transition-all ${
-                    errors.phone ? 'border-rose-500 bg-rose-50/50' : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
-                  }`}
-                />
-                {errors.phone && <div className="text-[11px] text-rose-600 mt-1 pl-3">{errors.phone}</div>}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-normal uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
-                  Telegram ник (@username) *
-                </label>
-                <input
-                  type="text"
-                  placeholder="@ivanov или номер"
-                  value={telegram}
-                  onChange={e => setTelegram(e.target.value)}
-                  className={`w-full text-xs px-4 py-3 rounded-full border outline-none font-light transition-all ${
-                    errors.telegram ? 'border-rose-500 bg-rose-50/50' : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
-                  }`}
-                />
-                {errors.telegram && <div className="text-[11px] text-rose-600 mt-1 pl-3">{errors.telegram}</div>}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-normal uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
-                  Электронная почта
-                </label>
-                <input
-                  type="email"
-                  placeholder="ivan@example.com (для чека)"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  className="w-full text-xs px-4 py-3 rounded-full border border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900 outline-none font-light transition-all"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Section 2: Доставка и Адрес */}
-          <div className="p-6 sm:p-8 rounded-[28px] sm:rounded-[32px] bg-white border border-zinc-200/70 space-y-6 shadow-2xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h2 className="text-xs font-normal uppercase tracking-[0.16em] text-zinc-950 flex items-center gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-black text-white text-[10px] flex items-center justify-center font-medium">
-                  2
+        <form onSubmit={handleOrderSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <div className="lg:col-span-2 space-y-6 sm:space-y-8">
+            <div className="p-5 sm:p-8 rounded-[28px] sm:rounded-[32px] bg-white border border-zinc-200/70 space-y-5 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                <h2 className="text-sm sm:text-base font-medium text-zinc-950 tracking-tight">
+                  Способ подтверждения заказа
+                </h2>
+                <span className="text-xs text-zinc-400 font-light">
+                  Выберите удобный канал связи
                 </span>
-                <span>Доставка и Пункт выдачи (ПВЗ)</span>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Способ подтверждения заказа"
+                className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3"
+              >
+                {CONFIRMATION_CHANNELS.map((ch, idx) => {
+                  const isSelected = confirmationChannel === ch.id;
+                  const isLastOddMobile = idx === CONFIRMATION_CHANNELS.length - 1;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => handleSelectChannel(ch.id)}
+                      className={`group relative text-left p-3.5 sm:p-4 rounded-[20px] border cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 focus-visible:ring-offset-2 ${
+                        isLastOddMobile ? 'col-span-2 sm:col-span-1' : ''
+                      } ${
+                        isSelected
+                          ? 'bg-zinc-950 text-white border-zinc-950 shadow-sm'
+                          : 'bg-white text-zinc-900 border-zinc-200/80 hover:border-zinc-400 hover:-translate-y-0.5'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span
+                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors duration-300 ${
+                            isSelected
+                              ? 'bg-white/15 text-white'
+                              : 'bg-zinc-100 text-zinc-900 group-hover:bg-zinc-200/80'
+                          }`}
+                        >
+                          <ChannelIcon channel={ch.id} className="w-[18px] h-[18px]" />
+                        </span>
+
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all duration-300 shrink-0 ${
+                            isSelected
+                              ? 'bg-white text-zinc-950 border-white scale-100 opacity-100'
+                              : 'border-zinc-200 bg-transparent scale-90 opacity-60'
+                          }`}
+                        >
+                          <AnimatePresence initial={false}>
+                            {isSelected && (
+                              <motion.span
+                                key="check"
+                                initial={{ scale: 0.4, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                exit={{ scale: 0.4, opacity: 0 }}
+                                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                                className="flex items-center justify-center"
+                              >
+                                <Check className="w-3 h-3 stroke-[2.5]" />
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                        </span>
+                      </div>
+
+                      <div className="mt-3 space-y-0.5 min-w-0">
+                        <div
+                          className={`text-sm font-medium tracking-tight ${
+                            isSelected ? 'text-white' : 'text-zinc-950'
+                          }`}
+                        >
+                          {ch.label}
+                        </div>
+                        <div
+                          className={`text-xs leading-snug font-light ${
+                            isSelected ? 'text-zinc-300' : 'text-zinc-500'
+                          }`}
+                        >
+                          {ch.shortHint}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-[20px] bg-[#F7F7F8] border border-zinc-200/70 p-4 overflow-hidden">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={confirmationChannel}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex items-start gap-3"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-zinc-950 text-white flex items-center justify-center shrink-0 mt-0.5">
+                      <ChannelIcon channel={confirmationChannel} className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-medium text-zinc-950 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>{selectedChannelMeta.label}</span>
+                        <span className="text-zinc-400 font-light tabular-nums">
+                          {selectedChannelMeta.contactDisplay}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-600 leading-relaxed font-light text-delicate">
+                        {selectedChannelMeta.checkoutHint}
+                      </p>
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            </div>
+
+            <div className="p-5 sm:p-8 rounded-[28px] sm:rounded-[32px] bg-white border border-zinc-200/70 space-y-5 shadow-2xs">
+              <h2 className="text-sm sm:text-base font-medium text-zinc-950 tracking-tight">
+                Данные получателя
               </h2>
 
-              {isFreeShipping && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-normal uppercase tracking-wider">
-                  <Check className="w-3 h-3 text-emerald-600" />
-                  Бесплатная доставка от 25 000 ₽
-                </span>
-              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="checkout-fullname"
+                    className="block text-xs font-normal text-zinc-500 mb-1.5"
+                  >
+                    Имя и фамилия *
+                  </label>
+                  <input
+                    id="checkout-fullname"
+                    type="text"
+                    placeholder="Иван Иванов"
+                    value={fullName}
+                    onChange={e => setFullName(e.target.value)}
+                    className={`w-full text-base sm:text-sm px-4 py-3 rounded-full border outline-none font-light transition-all ${
+                      errors.fullName
+                        ? 'border-rose-500 bg-rose-50/50'
+                        : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
+                    }`}
+                  />
+                  {errors.fullName && (
+                    <div className="text-xs text-rose-600 mt-1 pl-3">{errors.fullName}</div>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="checkout-phone"
+                    className="block text-xs font-normal text-zinc-500 mb-1.5"
+                  >
+                    Номер телефона *
+                  </label>
+                  <input
+                    id="checkout-phone"
+                    type="tel"
+                    placeholder="+7 (999) 000-00-00"
+                    value={phone}
+                    onChange={e => setPhone(e.target.value)}
+                    className={`w-full text-base sm:text-sm px-4 py-3 rounded-full border outline-none font-light tabular-nums transition-all ${
+                      errors.phone
+                        ? 'border-rose-500 bg-rose-50/50'
+                        : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
+                    }`}
+                  />
+                  {errors.phone ? (
+                    <div className="text-xs text-rose-600 mt-1 pl-3">{errors.phone}</div>
+                  ) : (
+                    (confirmationChannel === 'whatsapp' ||
+                      confirmationChannel === 'max' ||
+                      confirmationChannel === 'sms') && (
+                      <div className="text-[11px] text-zinc-400 mt-1 pl-3 font-light">
+                        Для связи в {selectedChannelMeta.label} и уведомлений доставки
+                      </div>
+                    )
+                  )}
+                </div>
+
+                <AnimatePresence initial={false}>
+                  {confirmationChannel === 'telegram' && (
+                    <motion.div
+                      key="telegram-field"
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <label
+                        htmlFor="checkout-telegram"
+                        className="block text-xs font-normal text-zinc-500 mb-1.5"
+                      >
+                        Telegram ник (@username) *
+                      </label>
+                      <input
+                        id="checkout-telegram"
+                        type="text"
+                        placeholder="@ivanov или номер"
+                        value={telegram}
+                        onChange={e => setTelegram(e.target.value)}
+                        className={`w-full text-base sm:text-sm px-4 py-3 rounded-full border outline-none font-light transition-all ${
+                          errors.telegram
+                            ? 'border-rose-500 bg-rose-50/50'
+                            : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
+                        }`}
+                      />
+                      {errors.telegram && (
+                        <div className="text-xs text-rose-600 mt-1 pl-3">{errors.telegram}</div>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <div className={confirmationChannel !== 'telegram' ? 'sm:col-span-2' : ''}>
+                  <label
+                    htmlFor="checkout-email"
+                    className="block text-xs font-normal text-zinc-500 mb-1.5"
+                  >
+                    Электронная почта{confirmationChannel === 'email' ? ' *' : ''}
+                  </label>
+                  <input
+                    id="checkout-email"
+                    type="email"
+                    placeholder={
+                      confirmationChannel === 'email'
+                        ? 'ivan@example.com — для подтверждения и фото заказа'
+                        : 'ivan@example.com (необязательно)'
+                    }
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    className={`w-full text-base sm:text-sm px-4 py-3 rounded-full border outline-none font-light transition-all ${
+                      errors.email
+                        ? 'border-rose-500 bg-rose-50/50'
+                        : 'border-zinc-200/80 focus:border-black bg-zinc-50/60 focus:bg-white text-zinc-900'
+                    }`}
+                  />
+                  {errors.email && (
+                    <div className="text-xs text-rose-600 mt-1 pl-3">{errors.email}</div>
+                  )}
+                </div>
+              </div>
             </div>
+
+            <div className="p-5 sm:p-8 rounded-[28px] sm:rounded-[32px] bg-white border border-zinc-200/70 space-y-6 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h2 className="text-sm sm:text-base font-medium text-zinc-950 tracking-tight">
+                  Доставка и пункт выдачи
+                </h2>
+
+                {isFreeShipping && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-normal">
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    Бесплатная доставка от 25 000 ₽
+                  </span>
+                )}
+              </div>
 
             {/* Quick Saved Addresses if logged in */}
             {user && user.savedAddresses && user.savedAddresses.length > 0 && (
@@ -961,40 +1151,47 @@ ${discountAmount > 0 ? `🏷️ Скидка: -${discountAmount.toLocaleString('
               {errors.terms && <div className="text-[11px] text-rose-600 pl-6">{errors.terms}</div>}
             </div>
 
-            {/* Primary Telegram Submit CTA */}
             <button
               type="submit"
               disabled={isSubmitting || !agreeTerms}
-              className="pill-btn-black py-4 px-8 rounded-full text-xs font-medium w-full text-center flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-40"
+              className="pill-btn-black py-4 px-6 rounded-full text-xs font-medium w-full text-center flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-40"
             >
-              <Send className="w-4 h-4 text-white shrink-0" />
-              <span>{isSubmitting ? 'Формирование заказа...' : 'Оформить заказ в Telegram'}</span>
+              <ChannelIcon channel={confirmationChannel} className="w-4 h-4 text-white shrink-0" />
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={isSubmitting ? 'submitting' : confirmationChannel}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16 }}
+                >
+                  {isSubmitting ? 'Формирование заказа...' : selectedChannelMeta.checkoutCtaLabel}
+                </motion.span>
+              </AnimatePresence>
             </button>
 
-            <div className="text-[11px] text-zinc-400 text-center leading-relaxed font-light text-delicate">
-              Данные заказа автоматически откроются в диалоге с нами.
+            <div className="text-xs text-zinc-500 text-center leading-relaxed font-light text-delicate">
+              Текст заказа скопируется и откроется {selectedChannelMeta.label} ({selectedChannelMeta.contactDisplay}).
             </div>
 
-            {/* Guarantees */}
             <div className="p-4 rounded-[20px] bg-white border border-zinc-200/70 text-xs text-zinc-600 space-y-2.5 shadow-2xs">
-              <div className="flex items-center gap-2 text-zinc-900 font-normal text-[11px]">
-                <ShieldCheck className="w-4 h-4 stroke-[1.5]" />
-                <span>100% Оригинал с батч-кодом</span>
+              <div className="flex items-center gap-2 text-zinc-900 font-normal text-xs">
+                <ShieldCheck className="w-4 h-4 stroke-[1.5] shrink-0" />
+                <span>100% оригинал с батч-кодом</span>
               </div>
-              <div className="flex items-center gap-2 text-zinc-900 font-normal text-[11px]">
-                <Camera className="w-4 h-4 stroke-[1.5]" />
-                <span>Фотоотчет флакона перед отправкой</span>
+              <div className="flex items-center gap-2 text-zinc-900 font-normal text-xs">
+                <Camera className="w-4 h-4 stroke-[1.5] shrink-0" />
+                <span>Фотоотчёт флакона перед отправкой</span>
               </div>
-              <div className="flex items-center gap-2 text-zinc-900 font-normal text-[11px]">
-                <CheckCircle2 className="w-4 h-4 stroke-[1.5]" />
+              <div className="flex items-center gap-2 text-zinc-900 font-normal text-xs">
+                <CheckCircle2 className="w-4 h-4 stroke-[1.5] shrink-0" />
                 <span>Оплата после подтверждения наличия</span>
               </div>
             </div>
           </div>
         </div>
       </form>
-
-
-    </div>
+      </div>
+    </MotionConfig>
   );
 };

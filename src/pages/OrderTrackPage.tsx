@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   Package,
@@ -8,12 +8,19 @@ import {
   Clock,
   Camera,
   MapPin,
-  Send,
   ExternalLink,
   ShieldCheck,
   AlertCircle,
-  ArrowRight,
+  Phone,
 } from 'lucide-react';
+import { ChannelIcon } from '../components/ChannelIcon';
+import {
+  STORE_EMAIL,
+  STORE_PHONE_DISPLAY,
+  STORE_PHONE_E164,
+  STORE_PHONE_RAW,
+  STORE_TELEGRAM,
+} from '../utils/confirmationChannels';
 
 interface TrackedOrder {
   orderNumber: string;
@@ -102,11 +109,7 @@ export const OrderTrackPage: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 sm:py-16 space-y-10 sm:space-y-12">
-      {/* Title */}
       <div className="text-center max-w-xl mx-auto space-y-2">
-        <span className="text-[11px] font-normal uppercase tracking-[0.16em] text-zinc-400">
-          Служба заботы · Maison Arôme
-        </span>
         <h1 className="text-2xl sm:text-4xl font-light text-zinc-950 tracking-tight">
           Отследить статус заказа
         </h1>
@@ -124,7 +127,7 @@ export const OrderTrackPage: React.FC = () => {
             placeholder="Номер заказа или телефон..."
             value={query}
             onChange={e => setQuery(e.target.value)}
-            className="w-full pl-11 pr-4 py-2.5 text-xs outline-none bg-transparent text-zinc-950 font-light placeholder:text-zinc-400"
+            className="w-full pl-11 pr-4 py-2.5 text-base sm:text-xs outline-none bg-transparent text-zinc-950 font-light placeholder:text-zinc-400"
           />
           <button
             type="submit"
@@ -140,13 +143,34 @@ export const OrderTrackPage: React.FC = () => {
       {error && (
         <div className="max-w-xl mx-auto p-5 bg-rose-50 rounded-[20px] border border-rose-200 text-rose-800 text-xs flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-          <div>
-            <div className="font-medium">Заказ не найден</div>
-            <div className="mt-0.5 text-rose-700 font-light">{error}</div>
-            <div className="mt-2 text-[11px]">
-              Нужна помощь? Напишите нам в Telegram:{' '}
-              <a href="https://t.me/nikisss2" target="_blank" rel="noreferrer" className="underline font-medium">
-                @nikisss2
+          <div className="space-y-2">
+            <div>
+              <div className="font-medium">Заказ не найден</div>
+              <div className="mt-0.5 text-rose-700 font-light">{error}</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+              <span>Связаться с менеджером:</span>
+              <a
+                href={`https://t.me/${STORE_TELEGRAM}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-medium"
+              >
+                Telegram @{STORE_TELEGRAM}
+              </a>
+              <a
+                href={`https://wa.me/${STORE_PHONE_RAW}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-medium"
+              >
+                WhatsApp
+              </a>
+              <a href={`mailto:${STORE_EMAIL}`} className="underline font-medium">
+                {STORE_EMAIL}
+              </a>
+              <a href={`tel:${STORE_PHONE_E164}`} className="underline font-medium tabular-nums">
+                {STORE_PHONE_DISPLAY}
               </a>
             </div>
           </div>
@@ -258,7 +282,7 @@ export const OrderTrackPage: React.FC = () => {
                 </div>
               ) : (
                 <div className="text-zinc-400 text-xs font-light leading-relaxed text-delicate">
-                  Трек-номер будет направлен в диалог Telegram после передачи посылки курьеру.
+                  Трек-номер направим в выбранный способ связи после передачи посылки курьеру.
                 </div>
               )}
             </div>
@@ -289,22 +313,49 @@ export const OrderTrackPage: React.FC = () => {
             </div>
           )}
 
-          {/* Telegram Action Bar */}
-          <div className="pt-4 border-t border-zinc-200/70 flex flex-col sm:flex-row items-center justify-between gap-3 p-5 rounded-[24px] bg-[#F7F7F8]">
-            <div className="flex items-center gap-2.5 text-xs text-zinc-500 font-light text-delicate">
+          <div className="pt-4 border-t border-zinc-200/70 space-y-4 p-5 rounded-[24px] bg-[#F7F7F8]">
+            <div className="flex items-center gap-2.5 text-xs text-zinc-600 font-light text-delicate">
               <Camera className="w-4 h-4 text-zinc-800 shrink-0" />
-              <span>Фото собранных флаконов и упаковки отправляются в диалог Telegram.</span>
+              <span>Фото собранных флаконов и статус отправки можно уточнить любым удобным способом.</span>
             </div>
 
-            <a
-              href={`https://t.me/nikisss2?text=${encodeURIComponent(`Здравствуйте! Хочу уточнить статус заказа №${order.orderNumber}`)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="pill-btn-black py-2.5 px-6 rounded-full text-xs font-light flex items-center gap-2 shrink-0 cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Написать в Telegram</span>
-            </a>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <a
+                href={`https://t.me/${STORE_TELEGRAM}?text=${encodeURIComponent(`Здравствуйте! Хочу уточнить статус заказа №${order.orderNumber}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pill-btn-black py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal flex items-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
+              >
+                <ChannelIcon channel="telegram" className="w-3.5 h-3.5" />
+                <span>Telegram</span>
+              </a>
+
+              <a
+                href={`https://wa.me/${STORE_PHONE_RAW}?text=${encodeURIComponent(`Здравствуйте! Хочу уточнить статус заказа №${order.orderNumber}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pill-btn-outline py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal bg-white flex items-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
+              >
+                <ChannelIcon channel="whatsapp" className="w-3.5 h-3.5" />
+                <span>WhatsApp</span>
+              </a>
+
+              <a
+                href={`mailto:${STORE_EMAIL}?subject=${encodeURIComponent(`Статус заказа №${order.orderNumber} — Maison Arôme`)}&body=${encodeURIComponent(`Здравствуйте! Хочу уточнить статус заказа №${order.orderNumber}.`)}`}
+                className="pill-btn-outline py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal bg-white flex items-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
+              >
+                <ChannelIcon channel="email" className="w-3.5 h-3.5" />
+                <span>Почта</span>
+              </a>
+
+              <a
+                href={`tel:${STORE_PHONE_E164}`}
+                className="pill-btn-outline py-2.5 px-5 rounded-full text-xs font-normal normal-case tracking-normal bg-white flex items-center gap-2 shrink-0 cursor-pointer tabular-nums active:scale-[0.98]"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>{STORE_PHONE_DISPLAY}</span>
+              </a>
+            </div>
           </div>
         </div>
       )}
@@ -317,7 +368,7 @@ export const OrderTrackPage: React.FC = () => {
             <span>Фотоотчет перед отправкой</span>
           </div>
           <p className="text-zinc-500 leading-relaxed font-light text-delicate">
-            Перед упаковкой и передачей курьеру мы отправляем реальные фото флаконов в Telegram.
+            Перед упаковкой и передачей курьеру мы отправляем реальные фото флаконов в выбранный канал связи.
           </p>
         </div>
 

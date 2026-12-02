@@ -14,7 +14,8 @@ import {
   fetchProducts,
   listItemToPerfume,
 } from '../api/catalog';
-import { Perfume } from '../types';
+import { ConfirmationChannel, CONFIRMATION_CHANNEL_LABELS, Perfume } from '../types';
+import { ChannelIcon } from '../components/ChannelIcon';
 import {
   LayoutDashboard,
   Package,
@@ -622,7 +623,18 @@ export const CrmPage: React.FC = () => {
                           </td>
 
                           <td className="py-3 px-4">
-                            <div className="font-bold text-zinc-950">{recipient.fullName || order.customerName || 'Покупатель'}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-zinc-950">{recipient.fullName || order.customerName || 'Покупатель'}</span>
+                              {(() => {
+                                const ch: ConfirmationChannel = order.confirmationChannel || 'telegram';
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 border border-zinc-200/80 text-[10px] font-medium text-zinc-800">
+                                    <ChannelIcon channel={ch} className="w-2.5 h-2.5" />
+                                    <span>{CONFIRMATION_CHANNEL_LABELS[ch]}</span>
+                                  </span>
+                                );
+                              })()}
+                            </div>
                             <div className="text-zinc-500 font-sans tabular-nums text-[11px] flex items-center gap-1 mt-0.5">
                               <span>{recipient.phone || order.phone || '—'}</span>
                               {recipient.phone && (
@@ -1346,10 +1358,24 @@ export const CrmPage: React.FC = () => {
                 <div className="font-bold text-sm text-zinc-950 mt-0.5">
                   {selectedOrder.recipient?.fullName || selectedOrder.customerName || 'Клиент'}
                 </div>
-                <div className="text-zinc-600 mt-1 flex items-center gap-1 font-sans tabular-nums">
+                {(() => {
+                  const ch: ConfirmationChannel = selectedOrder.confirmationChannel || 'telegram';
+                  return (
+                    <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900 text-white text-[10px] font-medium">
+                      <ChannelIcon channel={ch} className="w-3 h-3" />
+                      <span>Канал: {CONFIRMATION_CHANNEL_LABELS[ch]}</span>
+                    </div>
+                  );
+                })()}
+                <div className="text-zinc-600 mt-1.5 flex items-center gap-1 font-sans tabular-nums">
                   <Phone className="w-3.5 h-3.5" />
                   <span>{selectedOrder.recipient?.phone || selectedOrder.phone || '—'}</span>
                 </div>
+                {selectedOrder.recipient?.telegram && (
+                  <div className="text-zinc-600 mt-0.5 text-[11px]">
+                    Telegram: {selectedOrder.recipient.telegram}
+                  </div>
+                )}
                 {selectedOrder.recipient?.email && (
                   <div className="text-zinc-600 mt-0.5 flex items-center gap-1 font-sans tabular-nums">
                     <Mail className="w-3.5 h-3.5" />

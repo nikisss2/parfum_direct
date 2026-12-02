@@ -79,6 +79,7 @@ sqlite.exec(`
     delivery_method TEXT NOT NULL,
     delivery_price INTEGER NOT NULL DEFAULT 0,
     payment_method TEXT NOT NULL,
+    confirmation_channel TEXT NOT NULL DEFAULT 'telegram',
     is_paid INTEGER NOT NULL DEFAULT 0,
     paid_at TEXT,
     status TEXT NOT NULL DEFAULT 'assembling',
@@ -158,6 +159,10 @@ try {
 } catch {}
 
 try {
+  sqlite.exec("ALTER TABLE orders ADD COLUMN confirmation_channel TEXT DEFAULT 'telegram'");
+} catch {}
+
+try {
   const promoCountRow = sqlite.prepare('SELECT COUNT(*) as count FROM promocodes').get() as { count: number };
   if (promoCountRow && promoCountRow.count === 0) {
     const insertPromo = sqlite.prepare(`
@@ -210,6 +215,31 @@ export interface ClientUser {
   createdAt: string;
 }
 
+export type ConfirmationChannel = 'telegram' | 'whatsapp' | 'max' | 'email' | 'sms';
+
+const VALID_CONFIRMATION_CHANNELS = new Set<ConfirmationChannel>([
+  'telegram',
+  'whatsapp',
+  'max',
+  'email',
+  'sms',
+]);
+
+export const CONFIRMATION_CHANNEL_LABELS: Record<ConfirmationChannel, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  max: 'MAX',
+  email: 'Почта (Email)',
+  sms: 'SMS / Телефон',
+};
+
+export function normalizeConfirmationChannel(val?: unknown): ConfirmationChannel {
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return VALID_CONFIRMATION_CHANNELS.has(clean as ConfirmationChannel)
+    ? (clean as ConfirmationChannel)
+    : 'telegram';
+}
+
 export interface DbOrder {
   id: string;
   order_number: string;
@@ -222,6 +252,7 @@ export interface DbOrder {
   delivery_method: string;
   delivery_price: number;
   payment_method: string;
+  confirmation_channel?: string | null;
   is_paid: number;
   paid_at: string | null;
   status: string;
@@ -567,10 +598,12 @@ export function createOrderInDb(data: {
   deliveryMethod: string;
   deliveryPrice: number;
   paymentMethod: string;
+  confirmationChannel?: ConfirmationChannel | string;
   isPaid?: boolean;
   recipient: {
     fullName: string;
     phone: string;
+    telegram?: string;
     email?: string;
     city?: string;
     address?: string;
@@ -584,35 +617,42 @@ export function createOrderInDb(data: {
 
   const status = 'assembling';
   const statusLabel = 'В сборке на складе';
+  const confirmationChannel = normalizeConfirmationChannel(data.confirmationChannel);
+  const rawTelegram = typeof data.recipient.telegram === 'string' ? data.recipient.telegram.trim() : '';
+  const sanitizedRecipient = {
+    ...data.recipient,
+    telegram: rawTelegram && rawTelegram !== '@' ? rawTelegram : undefined,
+  };
 
   const stmt = sqlite.prepare(`
     INSERT INTO orders (
       id, order_number, user_id, customer_name, customer_phone, customer_email,
       total_amount, discount, delivery_method, delivery_price, payment_method,
-      is_paid, paid_at, status, status_label, tracking_number,
+      confirmation_channel, is_paid, paid_at, status, status_label, tracking_number,
       items_json, recipient_json, promo_code, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   stmt.run(
     id,
     orderNumber,
     data.userId || null,
-    data.recipient.fullName || 'Покупатель',
-    data.recipient.phone || '',
-    data.recipient.email || null,
+    sanitizedRecipient.fullName || 'Покупатель',
+    sanitizedRecipient.phone || '',
+    sanitizedRecipient.email || null,
     Math.round(data.totalAmount),
     Math.round(data.discount || 0),
     data.deliveryMethod || 'СДЭК Доставка',
     Math.round(data.deliveryPrice || 0),
     data.paymentMethod || 'СБП',
+    confirmationChannel,
     data.isPaid ? 1 : 0,
     data.isPaid ? now : null,
     status,
     statusLabel,
     null,
     JSON.stringify(data.items || []),
-    JSON.stringify(data.recipient || {}),
+    JSON.stringify(sanitizedRecipient),
     data.promoCode ? data.promoCode.trim().toUpperCase() : null,
     now,
     now
@@ -650,6 +690,7 @@ function formatOrderRow(row: DbOrder): any {
     deliveryMethod: row.delivery_method,
     deliveryPrice: row.delivery_price,
     paymentMethod: row.payment_method,
+    confirmationChannel: normalizeConfirmationChannel(row.confirmation_channel),
     isPaid: Boolean(row.is_paid),
     paidAt: row.paid_at,
     status: row.status,
@@ -1072,6 +1113,7 @@ export function exportOrdersToCsv(): string {
     'Дата и время',
     'ФИО клиента',
     'Телефон',
+    'Способ подтверждения',
     'Telegram',
     'Email',
     'Город',
@@ -1111,6 +1153,7 @@ export function exportOrdersToCsv(): string {
       escapeCsv(o.createdAt ? new Date(o.createdAt).toLocaleString('ru-RU') : (o.date || '')),
       escapeCsv(rec.fullName || ''),
       escapeCsv(rec.phone || ''),
+      escapeCsv(CONFIRMATION_CHANNEL_LABELS[normalizeConfirmationChannel(o.confirmationChannel)]),
       escapeCsv(rec.telegram || ''),
       escapeCsv(rec.email || ''),
       escapeCsv(rec.city || ''),
@@ -1221,6 +1264,7 @@ export function exportUserDataInDb(userId: string): Record<string, any> {
       deliveryMethod: o.delivery_method,
       deliveryAddress: o.delivery_address,
       paymentMethod: o.payment_method,
+      confirmationChannel: normalizeConfirmationChannel(o.confirmation_channel),
       status: o.status,
       createdAt: o.created_at,
     })),

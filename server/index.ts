@@ -36,6 +36,7 @@ import {
   updateUserProfile,
   toClientUser,
   createOrderInDb,
+  normalizeConfirmationChannel,
   getUserOrdersFromDb,
   getAllOrdersFromDb,
   updateOrderStatusInDb,
@@ -827,8 +828,10 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
       }
     }
 
+    const confirmationChannel = normalizeConfirmationChannel(orderData.confirmationChannel);
     const created = createOrderInDb({
       ...orderData,
+      confirmationChannel,
       userId,
     });
 
@@ -873,7 +876,7 @@ app.get('/api/orders/track', trackLimiter, (req, res) => {
   }
   const order = findOrderForTracking(q);
   if (!order) {
-    res.status(404).json({ ok: false, error: 'Заказ не найден. Проверьте номер или свяжитесь с менеджером в Telegram: @nikisss2' });
+    res.status(404).json({ ok: false, error: 'Заказ не найден. Проверьте номер или свяжитесь с менеджером: Telegram @nikisss2 или +7 (912) 287-94-86' });
     return;
   }
   res.json({
@@ -887,6 +890,7 @@ app.get('/api/orders/track', trackLimiter, (req, res) => {
       trackingNumber: order.trackingNumber,
       deliveryMethod: order.deliveryMethod,
       deliveryPrice: order.deliveryPrice,
+      confirmationChannel: order.confirmationChannel,
       totalAmount: order.totalAmount,
       itemsCount: order.items?.length || 0,
       items: order.items?.map((it: any) => ({
@@ -992,7 +996,10 @@ app.post('/api/admin/orders', authAdmin, async (req, res) => {
       res.status(400).json({ ok: false, error: 'Необходимо указать позиции и получателя' });
       return;
     }
-    const created = createOrderInDb(orderData);
+    const created = createOrderInDb({
+      ...orderData,
+      confirmationChannel: normalizeConfirmationChannel(orderData.confirmationChannel),
+    });
     syncOrderToSpreadsheets(created).catch(() => {});
     res.status(201).json({ ok: true, order: created });
   } catch (err: any) {

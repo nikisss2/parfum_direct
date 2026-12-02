@@ -31,7 +31,10 @@ import {
   VolumeOption,
   PromoCode,
   PromoCodeType,
+  ConfirmationChannel,
+  CONFIRMATION_CHANNEL_LABELS,
 } from '../types';
+import { ChannelIcon } from '../components/ChannelIcon';
 import {
   Lock,
   PackagePlus,
@@ -1484,8 +1487,19 @@ export const AdminPage: React.FC = () => {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                       {/* Recipient Details */}
                       <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-2">
-                        <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">
-                          Получатель & Контакты
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">
+                            Получатель & Контакты
+                          </div>
+                          {(() => {
+                            const ch: ConfirmationChannel = order.confirmationChannel || 'telegram';
+                            return (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-900 text-white text-[10px] font-medium">
+                                <ChannelIcon channel={ch} className="w-3 h-3" />
+                                <span>{CONFIRMATION_CHANNEL_LABELS[ch]}</span>
+                              </span>
+                            );
+                          })()}
                         </div>
                         <div className="font-bold text-zinc-900 uppercase tracking-wide">{order.recipient.fullName}</div>
                         <div className="flex flex-wrap items-center gap-3 text-zinc-700">
@@ -1502,11 +1516,18 @@ export const AdminPage: React.FC = () => {
                             <MessageCircle className="w-3 h-3" />
                             WhatsApp
                           </a>
+                          {order.recipient.telegram && (
+                            <span className="text-[11px] text-zinc-600 font-medium">
+                              TG: {order.recipient.telegram}
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1 text-zinc-500 font-sans tabular-nums text-[11px]">
-                          <Mail className="w-3.5 h-3.5 text-zinc-400" />
-                          <span>{order.recipient.email}</span>
-                        </div>
+                        {order.recipient.email && (
+                          <div className="flex items-center gap-1 text-zinc-500 font-sans tabular-nums text-[11px]">
+                            <Mail className="w-3.5 h-3.5 text-zinc-400" />
+                            <span>{order.recipient.email}</span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Delivery & Tracking */}

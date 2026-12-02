@@ -3,6 +3,8 @@ import {
   registerSubscriberChat,
   sendTelegramMessage,
   escapeHtml,
+  formatConfirmationChannelDisplay,
+  formatWhatsAppUrl,
 } from './telegramNotifier.js';
 import {
   getAllOrdersFromDb,
@@ -353,9 +355,10 @@ async function handleOrdersCommand(chatId: number) {
       const clientName = o.recipient?.fullName || o.customer_name || 'Клиент';
       const phone = o.recipient?.phone || o.customer_phone || '';
       const orderNum = o.orderNumber || o.order_number;
+      const channel = formatConfirmationChannelDisplay(o.confirmationChannel || o.confirmation_channel);
       return (
         `<b>${idx + 1}. №${escapeHtml(orderNum)}</b> | <b>${Number(o.totalAmount).toLocaleString('ru-RU')} ₽</b>\n` +
-        `   └ Статус: <i>${escapeHtml(emoji)}</i>\n` +
+        `   └ Статус: <i>${escapeHtml(emoji)}</i> • ${escapeHtml(channel)}\n` +
         `   └ Клиент: ${escapeHtml(clientName)} (<code>${escapeHtml(phone)}</code>)\n` +
         `   └ Детали: /order_${orderNum.replace(/-/g, '_')}`
       );
@@ -418,16 +421,30 @@ async function handleSingleOrderCommand(chatId: number, orderNum: string) {
   };
   const statusStr = statusEmoji[order.status] || order.statusLabel || order.status;
 
+  const rawChannel = typeof (order.confirmationChannel || order.confirmation_channel) === 'string'
+    ? String(order.confirmationChannel || order.confirmation_channel).trim().toLowerCase()
+    : 'telegram';
+  const channelDisplay = formatConfirmationChannelDisplay(rawChannel);
+  const rawTelegram = (recipient.telegram || '').trim();
+  const clientTg = rawTelegram.replace(/^@+/, '').trim();
+  const waUrl = formatWhatsAppUrl(recipient.phone || order.customer_phone);
+
+  const telegramLine = clientTg
+    ? `💬 <b>Telegram:</b> ${escapeHtml(rawTelegram.startsWith('@') ? rawTelegram : `@${clientTg}`)}\n`
+    : rawChannel === 'telegram'
+      ? `💬 <b>Telegram:</b> Не указан\n`
+      : '';
+
   const text =
 `📋 <b>КАРТОЧКА ЗАКАЗА №${escapeHtml(order.orderNumber)}</b>
 ━━━━━━━━━━━━━━━━━━━━
 🏷 <b>Текущий статус:</b> <b>${escapeHtml(statusStr)}</b>
+🔔 <b>Канал подтверждения:</b> ${escapeHtml(channelDisplay)}
 ${order.trackingNumber ? `📍 <b>Трек-номер:</b> <code>${escapeHtml(order.trackingNumber)}</code>\n` : ''}📅 <b>Дата:</b> ${new Date(order.createdAt).toLocaleString('ru-RU')}
 
 👤 <b>Получатель:</b> ${escapeHtml(recipient.fullName || order.customer_name || 'Не указано')}
 📱 <b>Телефон:</b> <code>${escapeHtml(recipient.phone || order.customer_phone || 'Не указан')}</code>
-💬 <b>Telegram:</b> ${escapeHtml(recipient.telegram || 'Не указан')}
-${recipient.email ? `✉️ <b>Email:</b> ${escapeHtml(recipient.email)}\n` : ''}📍 <b>Город:</b> ${escapeHtml(recipient.city || 'Не указан')}
+${telegramLine}${recipient.email ? `✉️ <b>Email:</b> <code>${escapeHtml(recipient.email)}</code>\n` : ''}📍 <b>Город:</b> ${escapeHtml(recipient.city || 'Не указан')}
 🚚 <b>Способ доставки:</b> ${escapeHtml(order.deliveryMethod || 'СДЭК')}
 🏠 <b>Адрес / ПВЗ:</b> <code>${escapeHtml(recipient.address || 'Не указан')}</code>
 ${recipient.comment ? `📝 <b>Комментарий:</b> <i>${escapeHtml(recipient.comment)}</i>\n` : ''}
@@ -439,13 +456,16 @@ ${items || '—'}
 ${order.discount ? `🏷 <b>Скидка:</b> -${Number(order.discount).toLocaleString('ru-RU')} ₽\n` : ''}🚚 <b>Доставка:</b> ${order.deliveryPrice ? `${Number(order.deliveryPrice).toLocaleString('ru-RU')} ₽` : 'По тарифам ТК (от 50 ₽)'}
 💰 <b>ИТОГО К ОПЛАТЕ:</b> <b>${Number(order.totalAmount).toLocaleString('ru-RU')} ₽</b>`;
 
-  const clientTg = (recipient.telegram || '').replace('@', '').trim();
-  const phone = (recipient.phone || order.customer_phone || '').replace(/\D/g, '');
-
   const buttons: { text: string; url?: string; callback_data?: string }[][] = [];
   const contactRow: { text: string; url?: string }[] = [];
+  if (rawChannel === 'whatsapp' && waUrl) {
+    contactRow.push({ text: '💚 Написать в WhatsApp', url: waUrl });
+  }
   if (clientTg) {
     contactRow.push({ text: `💬 Написать @${clientTg}`, url: `https://t.me/${clientTg}` });
+  }
+  if (rawChannel !== 'whatsapp' && waUrl) {
+    contactRow.push({ text: '💚 WhatsApp', url: waUrl });
   }
   if (contactRow.length) {
     buttons.push(contactRow);

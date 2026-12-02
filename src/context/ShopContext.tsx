@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { CartItem, Order, OrderStatus, Perfume, SavedAddress, ToastMessage, User, VolumeOption } from '../types';
+import { CartItem, ConfirmationChannel, Order, OrderStatus, Perfume, SavedAddress, ToastMessage, User, VolumeOption } from '../types';
 import { fetchProductsByIds } from '../api/catalog';
 import { db } from '../services/db';
 import { safeGetItem, safeSetItem } from '../utils/storage';
@@ -56,6 +56,7 @@ interface ShopContextType {
     deliveryMethod: string;
     deliveryPrice: number;
     paymentMethod: string;
+    confirmationChannel?: ConfirmationChannel;
     isPaid?: boolean;
     recipient: Order['recipient'];
   }) => Order;
@@ -347,6 +348,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     deliveryMethod: string;
     deliveryPrice: number;
     paymentMethod: string;
+    confirmationChannel?: ConfirmationChannel;
     isPaid?: boolean;
     recipient: Order['recipient'];
   }): Order => {
@@ -363,6 +365,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       deliveryMethod: data.deliveryMethod,
       deliveryPrice: data.deliveryPrice,
       paymentMethod: data.paymentMethod || 'СБП (Система быстрых платежей)',
+      confirmationChannel: data.confirmationChannel || 'telegram',
       isPaid,
       paidAt: isPaid ? new Date().toISOString() : undefined,
       status,
@@ -390,7 +393,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Current user's orders
   const orders = user
-    ? allOrders.filter(o => o.userId === user.id || o.recipient.email.toLowerCase() === user.email.toLowerCase())
+    ? allOrders.filter(o => o.userId === user.id || (o.recipient.email || '').toLowerCase() === user.email.toLowerCase())
     : [];
 
   const cartTotalCount = cart.reduce((acc, item) => acc + item.quantity, 0);

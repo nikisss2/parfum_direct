@@ -161,12 +161,31 @@ for i, o in enumerate(orders):
     is_p = o.get('is_paid') or o.get('isPaid')
     pay_status = "Оплачен 100%" if is_p else "Предоплата 30% внесена"
 
+    channel_map = {
+        'telegram': 'Telegram',
+        'whatsapp': 'WhatsApp',
+        'max': 'MAX',
+        'email': 'Email',
+        'sms': 'SMS / Телефон',
+    }
+    raw_ch = str(o.get('confirmation_channel') or o.get('confirmationChannel') or 'telegram').strip().lower()
+    ch_label = channel_map.get(raw_ch, 'Telegram')
+    tg_handle = str(rec.get('telegram') or '').strip()
+    if tg_handle and raw_ch == 'telegram':
+        contact_channel_val = f"Telegram: {tg_handle}"
+    elif tg_handle:
+        contact_channel_val = f"{ch_label} ({tg_handle})"
+    elif raw_ch == 'email' and rec.get('email'):
+        contact_channel_val = f"Email: {rec.get('email')}"
+    else:
+        contact_channel_val = ch_label
+
     # Write cells
     ws_orders.cell(row=curr_row, column=1, value=o.get('order_number') or o.get('orderNumber') or f"PD-{curr_row}").alignment = align_center
     ws_orders.cell(row=curr_row, column=2, value=dt_display).alignment = align_center
     ws_orders.cell(row=curr_row, column=3, value=rec.get('fullName') or 'Клиент').alignment = align_left
     ws_orders.cell(row=curr_row, column=4, value=rec.get('phone') or '').alignment = align_center
-    ws_orders.cell(row=curr_row, column=5, value=rec.get('telegram') or '').alignment = align_left
+    ws_orders.cell(row=curr_row, column=5, value=contact_channel_val).alignment = align_left
     ws_orders.cell(row=curr_row, column=6, value=rec.get('city') or 'Москва').alignment = align_left
     ws_orders.cell(row=curr_row, column=7, value=o.get('delivery_method') or o.get('deliveryMethod') or 'СДЭК ПВЗ').alignment = align_left
     ws_orders.cell(row=curr_row, column=8, value=rec.get('address') or '').alignment = align_wrap

@@ -558,7 +558,7 @@ class DatabaseService {
     if (!userId && !email) return [];
     return all.filter(o => {
       if (userId && o.userId === userId) return true;
-      if (email && o.recipient.email.toLowerCase() === email.toLowerCase()) return true;
+      if (email && (o.recipient.email || '').toLowerCase() === email.toLowerCase()) return true;
       return false;
     });
   }
