@@ -499,8 +499,8 @@ export const ContactsPage: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-[10px] font-normal uppercase tracking-wider text-zinc-400">Электронная почта:</div>
-                  <a href="mailto:order@maisonarome.ru" className="text-sm sm:text-base font-medium text-zinc-900 hover:underline">
-                    order@maisonarome.ru
+                  <a href="mailto:maison.arome.orders@gmail.com" className="text-sm sm:text-base font-medium text-zinc-900 hover:underline">
+                    maison.arome.orders@gmail.com
                   </a>
                 </div>
               </div>

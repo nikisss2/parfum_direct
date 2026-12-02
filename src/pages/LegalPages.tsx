@@ -221,7 +221,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({ initialTab = 'terms' }) 
               <div><strong>ИНН:</strong> 667221490551</div>
               <div><strong>Склад комплектации и отгрузки:</strong> г. Москва</div>
               <div><strong>Подтверждение подлинности:</strong> Заводские батч-коды (Batch Code) производителей, проверка по базам CheckFresh</div>
-              <div><strong>Электронная почта:</strong> <a href="mailto:order@maisonarome.ru" className="underline">order@maisonarome.ru</a></div>
+              <div><strong>Электронная почта:</strong> <a href="mailto:maison.arome.orders@gmail.com" className="underline">maison.arome.orders@gmail.com</a></div>
               <div><strong>Контактный менеджер (Telegram / тел):</strong> @nikisss2 · 8 (912) 287-94-86</div>
               <div><strong>Режим приёма заказов:</strong> Онлайн 24/7. Обработка и фотоотчеты: ежедневно с 09:00 до 22:00 (МСК)</div>
             </div>
@@ -283,7 +283,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({ initialTab = 'terms' }) 
               4. Права субъекта персональных данных
             </h2>
             <p>
-              4.1. Субъект персональных данных имеет право в любой момент запросить сведения об обработке своих данных, выгрузить их в машиночитаемом формате JSON или отозвать согласие в личном кабинете, либо направив запрос на электронную почту <a href="mailto:order@maisonarome.ru" className="text-black underline font-sans">order@maisonarome.ru</a> или в Telegram @nikisss2.
+              4.1. Субъект персональных данных имеет право в любой момент запросить сведения об обработке своих данных, выгрузить их в машиночитаемом формате JSON или отозвать согласие в личном кабинете, либо направив запрос на электронную почту <a href="mailto:maison.arome.orders@gmail.com" className="text-black underline font-sans">maison.arome.orders@gmail.com</a> или в Telegram @nikisss2.
             </p>
           </section>
 
@@ -295,7 +295,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({ initialTab = 'terms' }) 
               <div><strong>Оператор:</strong> Индивидуальный предприниматель Лаптев Н. В. (Maison Arôme)</div>
               <div><strong>ИНН:</strong> 667221490551</div>
               <div><strong>Склад комплектации и отправки:</strong> г. Москва</div>
-              <div><strong>Контакты для отзыва согласия и реализации прав субъекта ПД:</strong> <a href="mailto:order@maisonarome.ru" className="underline">order@maisonarome.ru</a> или Telegram @nikisss2</div>
+              <div><strong>Контакты для отзыва согласия и реализации прав субъекта ПД:</strong> <a href="mailto:maison.arome.orders@gmail.com" className="underline">maison.arome.orders@gmail.com</a> или Telegram @nikisss2</div>
               <div className="text-[11px] text-zinc-500 pt-1">
                 Обработка и хранение баз данных осуществляются исключительно в дата-центрах на территории Российской Федерации.
               </div>

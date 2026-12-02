@@ -133,7 +133,7 @@ export const Footer: React.FC = () => {
               <div className="text-[11px] text-zinc-400">Telegram / WhatsApp: @nikisss2</div>
               <div className="flex items-center gap-2 pt-1">
                 <Mail className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                <a href="mailto:order@maisonarome.ru" className="hover:text-black">order@maisonarome.ru</a>
+                <a href="mailto:maison.arome.orders@gmail.com" className="hover:text-black">maison.arome.orders@gmail.com</a>
               </div>
               <div className="text-[11px] text-zinc-400 pt-1">
                 Москва · Доставка СДЭК и Яндекс по всей РФ

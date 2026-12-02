@@ -211,7 +211,7 @@ export const ReturnsPage: React.FC = () => {
             <div className="space-y-1 text-xs sm:text-sm">
               <div className="font-medium text-zinc-950">Направьте обращение менеджеру</div>
               <div className="text-zinc-500 font-light text-xs">
-                Напишите в Telegram <a href="https://t.me/nikisss2" target="_blank" rel="noopener noreferrer" className="text-black underline font-medium">@nikisss2</a> либо на email <a href="mailto:order@maisonarome.ru" className="text-black underline font-medium">order@maisonarome.ru</a>, указав номер заказа и приложив фото. Мы отвечаем ежедневно с 09:00 до 22:00 (МСК).
+                Напишите в Telegram <a href="https://t.me/nikisss2" target="_blank" rel="noopener noreferrer" className="text-black underline font-medium">@nikisss2</a> либо на email <a href="mailto:maison.arome.orders@gmail.com" className="text-black underline font-medium">maison.arome.orders@gmail.com</a>, указав номер заказа и приложив фото. Мы отвечаем ежедневно с 09:00 до 22:00 (МСК).
               </div>
             </div>
           </div>
