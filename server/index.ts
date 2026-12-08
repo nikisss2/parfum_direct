@@ -25,6 +25,7 @@ import {
   saveTelegramConfig,
   sendTelegramMessage,
   sendOrderNotification,
+  sendNewUserNotification,
 } from './telegramNotifier.js';
 import { startTelegramBot } from './telegramBot.js';
 
@@ -688,6 +689,9 @@ app.post('/api/admin/telegram-test', authAdmin, async (_req, res) => {
 app.post('/api/auth/register', authLimiter, (req, res) => {
   try {
     const result = registerUser(req.body || {});
+    void sendNewUserNotification(result.user).catch(err => {
+      console.error('[TELEGRAM] Ошибка отправки уведомления о регистрации:', err);
+    });
     res.status(201).json({ ok: true, ...result });
   } catch (err: any) {
     res.status(400).json({ ok: false, error: err.message || 'Ошибка регистрации' });

@@ -1,9 +1,14 @@
+import dns from 'dns';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CONFIG_PATH = path.join(__dirname, '..', 'data', 'telegram.config.json');
+const CONFIG_PATH = process.env.MAISON_TELEGRAM_CONFIG_PATH || path.join(__dirname, '..', 'data', 'telegram.config.json');
 
 export interface TelegramConfig {
   enabled: boolean;
@@ -11,6 +16,22 @@ export interface TelegramConfig {
   chatId: string;
   chatIds: string[];
   managerUsername: string;
+}
+
+export interface TelegramInlineButton {
+  text: string;
+  url?: string;
+  callback_data?: string;
+}
+
+export interface NewUserNotificationPayload {
+  id: string;
+  fullName?: string;
+  email: string;
+  phone?: string;
+  city?: string;
+  role?: string;
+  createdAt?: string;
 }
 
 const DEFAULT_CONFIG: TelegramConfig = {
@@ -80,9 +101,45 @@ export function registerSubscriberChat(chatId: string | number, authorized: bool
   return false;
 }
 
+export function truncateTelegramHtml(text: string, maxLen: number = 3900): string {
+  const src = String(text || '');
+  if (src.length <= maxLen) return src;
+  const suffix = '\n…';
+  const budget = Math.max(100, maxLen - suffix.length);
+  const lines = src.split('\n');
+  let out = '';
+  for (const line of lines) {
+    const candidate = out ? `${out}\n${line}` : line;
+    if (candidate.length > budget) break;
+    out = candidate;
+  }
+  if (out) return `${out}${suffix}`;
+  const raw = src.slice(0, budget).replace(/<[^>]*$/, '').replace(/&[^;\s]*$/, '');
+  return `${raw}${suffix}`;
+}
+
+export function formatDateTimeMsk(iso?: string | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  try {
+    const formatted = new Intl.DateTimeFormat('ru-RU', {
+      timeZone: 'Europe/Moscow',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
+    return `${formatted} МСК`;
+  } catch {
+    return date.toLocaleString('ru-RU');
+  }
+}
+
 export async function sendTelegramMessage(
   text: string,
-  inlineButtons?: { text: string; url?: string; callback_data?: string }[][],
+  inlineButtons?: TelegramInlineButton[][],
   targetChatId?: string
 ): Promise<{ ok: boolean; error?: string }> {
   const config = getTelegramConfig();
@@ -99,13 +156,14 @@ export async function sendTelegramMessage(
     return { ok: false, error: 'Нет зарегистрированных получателей (отправьте /start в боте)' };
   }
 
+  const safeText = truncateTelegramHtml(text, 3900);
   let lastError: string | undefined;
   let sentAtLeastOne = false;
 
   for (const cid of recipients) {
     const payload: Record<string, unknown> = {
       chat_id: cid,
-      text,
+      text: safeText,
       parse_mode: 'HTML',
     };
 
@@ -134,6 +192,45 @@ export async function sendTelegramMessage(
   }
 
   return { ok: sentAtLeastOne, error: sentAtLeastOne ? undefined : lastError };
+}
+
+export async function editTelegramMessage(
+  chatId: string | number,
+  messageId: number,
+  text: string,
+  inlineButtons?: TelegramInlineButton[][]
+): Promise<{ ok: boolean; notModified?: boolean; error?: string }> {
+  const config = getTelegramConfig();
+  if (!config.botToken) {
+    return { ok: false, error: 'Не указан Bot Token' };
+  }
+
+  const payload: Record<string, unknown> = {
+    chat_id: String(chatId),
+    message_id: messageId,
+    text: truncateTelegramHtml(text, 3900),
+    parse_mode: 'HTML',
+  };
+
+  if (inlineButtons && inlineButtons.length > 0) {
+    payload.reply_markup = { inline_keyboard: inlineButtons };
+  }
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${config.botToken}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { ok: boolean; description?: string };
+    if (data.ok) return { ok: true };
+    if (data.description && /message is not modified/i.test(data.description)) {
+      return { ok: true, notModified: true };
+    }
+    return { ok: false, error: data.description || 'Ошибка editMessageText' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Сетевая ошибка' };
+  }
 }
 
 const CHANNEL_DISPLAY: Record<string, string> = {
@@ -220,13 +317,55 @@ ${order.discount ? `🏷 <b>Скидка:</b> -${Number(order.discount).toLocale
     buttons.push(row1);
   }
 
-  // Row 2: Status controls
   buttons.push([
-    { text: '🔍 Подробнее', callback_data: `view_${order.orderNumber}` },
-    { text: '🚚 В сборку', callback_data: `status_${order.id}_assembling` },
+    { text: '🔍 Подробнее', callback_data: `o_view:${order.orderNumber}:all:1` },
+    { text: '💳 Оплачен', callback_data: `o_st:${order.orderNumber}:paid:all:1` },
   ]);
 
   return { text, buttons };
+}
+
+export function formatNewUserHtml(
+  user: NewUserNotificationPayload
+): { text: string; buttons: TelegramInlineButton[][] } {
+  const fullName = escapeHtml(user.fullName?.trim() || 'Не указано');
+  const email = escapeHtml(user.email?.trim() || 'Не указан');
+  const phone = user.phone?.trim() ? `<code>${escapeHtml(user.phone.trim())}</code>` : 'Не указан';
+  const cityLine = user.city?.trim() ? `📍 <b>Город:</b> ${escapeHtml(user.city.trim())}\n` : '';
+  const registeredAt = escapeHtml(formatDateTimeMsk(user.createdAt || new Date().toISOString()));
+
+  const text =
+`🆕 <b>Новый пользователь на сайте</b>
+━━━━━━━━━━━━━━━━━━━━
+👤 <b>Имя:</b> ${fullName}
+✉️ <b>Email:</b> <code>${email}</code>
+📱 <b>Телефон:</b> ${phone}
+${cityLine}🆔 <b>ID:</b> <code>${escapeHtml(user.id)}</code>
+📅 <b>Регистрация:</b> ${registeredAt}`;
+
+  const buttons: TelegramInlineButton[][] = [
+    [
+      { text: '👤 Открыть карточку', callback_data: `u_view:${user.id}:1` },
+      { text: '👥 Все пользователи', callback_data: 'u_list:1' },
+    ],
+  ];
+
+  return { text, buttons };
+}
+
+export async function sendNewUserNotification(
+  user: NewUserNotificationPayload
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const config = getTelegramConfig();
+    if (!config.enabled || !config.botToken) {
+      return { ok: false, error: 'Telegram-уведомления отключены' };
+    }
+    const { text, buttons } = formatNewUserHtml(user);
+    return await sendTelegramMessage(text, buttons);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Ошибка отправки уведомления' };
+  }
 }
 
 export async function sendOrderNotification(order: any): Promise<{ ok: boolean; error?: string }> {

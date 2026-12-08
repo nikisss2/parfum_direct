@@ -1026,6 +1026,66 @@ export function getAllOrdersFromDb(
   return rows.map(formatOrderRow);
 }
 
+export function getOrderByIdOrNumberFromDb(orderIdOrNum: string): FormattedOrder | null {
+  const clean = (orderIdOrNum || '').trim().replace(/^#/, '');
+  if (!clean) return null;
+  const row = sqlite
+    .prepare('SELECT * FROM orders WHERE id = ? OR LOWER(order_number) = LOWER(?) ORDER BY created_at DESC LIMIT 1')
+    .get(clean, clean) as unknown as DbOrder | undefined;
+  return row ? formatOrderRow(row) : null;
+}
+
+export function getPaginatedOrdersFromDb(
+  page: number = 1,
+  pageSize: number = 8,
+  status?: string
+): {
+  orders: FormattedOrder[];
+  total: number;
+  totalAll: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  countsByStatus: Record<string, number>;
+} {
+  const safePageSize = Math.min(Math.max(1, Math.round(pageSize || 8)), 50);
+  const cleanStatus = status && status !== 'all' ? status.trim().toLowerCase() : undefined;
+
+  const statusRows = sqlite
+    .prepare('SELECT status, COUNT(*) as cnt FROM orders GROUP BY status')
+    .all() as Array<{ status: string; cnt: number }>;
+
+  const countsByStatus: Record<string, number> = {};
+  let totalAll = 0;
+  for (const r of statusRows) {
+    countsByStatus[r.status] = Number(r.cnt) || 0;
+    totalAll += Number(r.cnt) || 0;
+  }
+
+  const total = cleanStatus ? (countsByStatus[cleanStatus] ?? 0) : totalAll;
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const safePage = Math.min(Math.max(1, Math.round(page || 1)), totalPages);
+  const offset = (safePage - 1) * safePageSize;
+
+  const rows = cleanStatus
+    ? (sqlite
+        .prepare('SELECT * FROM orders WHERE status = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
+        .all(cleanStatus, safePageSize, offset) as unknown as DbOrder[])
+    : (sqlite
+        .prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT ? OFFSET ?')
+        .all(safePageSize, offset) as unknown as DbOrder[]);
+
+  return {
+    orders: rows.map(formatOrderRow),
+    total,
+    totalAll,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages,
+    countsByStatus,
+  };
+}
+
 export function updateOrderStatusInDb(
   orderId: string,
   status: string,
@@ -1039,7 +1099,7 @@ export function updateOrderStatusInDb(
     cancelled: 'Отменен',
   };
 
-  const getStmt = sqlite.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?');
+  const getStmt = sqlite.prepare('SELECT * FROM orders WHERE id = ? OR LOWER(order_number) = LOWER(?)');
   const existing = getStmt.get(orderId, orderId) as unknown as DbOrder | undefined;
   if (!existing) throw new Error('Заказ не найден');
 
@@ -1215,6 +1275,74 @@ export function getAllUsersForAdmin(): AdminUserSummary[] {
       bonus_tier: u.bonus_tier || 'Silver',
     };
   });
+}
+
+export function getPaginatedUsersForAdmin(
+  page: number = 1,
+  pageSize: number = 8
+): {
+  users: AdminUserSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+} {
+  const safePageSize = Math.min(Math.max(1, Math.round(pageSize || 8)), 50);
+  const countRow = sqlite.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number } | undefined;
+  const total = Number(countRow?.cnt || 0);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const safePage = Math.min(Math.max(1, Math.round(page || 1)), totalPages);
+  const offset = (safePage - 1) * safePageSize;
+
+  const rows = sqlite
+    .prepare(`
+      SELECT
+        u.id, u.email, u.full_name, u.phone, u.city, u.default_address, u.role, u.created_at,
+        b.card_number,
+        COALESCE(b.balance, 500) as bonus_balance,
+        COALESCE(b.tier, 'Silver') as bonus_tier
+      FROM users u
+      LEFT JOIN bonus_cards b ON b.user_id = u.id
+      ORDER BY u.created_at DESC
+      LIMIT ? OFFSET ?
+    `)
+    .all(safePageSize, offset) as Array<{
+      id: string;
+      email: string;
+      full_name: string;
+      phone: string | null;
+      city: string | null;
+      default_address: string | null;
+      role: string;
+      created_at: string;
+      card_number: string | null;
+      bonus_balance: number;
+      bonus_tier: string;
+    }>;
+
+  const users: AdminUserSummary[] = rows.map(u => {
+    const orders = getUserOrdersFromDb(u.id, u.email, u.phone || undefined);
+    const totalSpent = orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const lastOrderAt = orders.length > 0 ? orders[0].createdAt : null;
+    return {
+      id: u.id,
+      email: u.email,
+      full_name: u.full_name,
+      phone: u.phone || '',
+      city: u.city || '',
+      default_address: u.default_address || '',
+      role: u.role,
+      created_at: u.created_at,
+      orders_count: orders.length,
+      total_spent: totalSpent,
+      last_order_at: lastOrderAt,
+      card_number: u.card_number || null,
+      bonus_balance: Number(u.bonus_balance ?? 500),
+      bonus_tier: u.bonus_tier || 'Silver',
+    };
+  });
+
+  return { users, total, page: safePage, pageSize: safePageSize, totalPages };
 }
 
 export function getAdminUserOrders(userId: string): {
