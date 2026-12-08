@@ -108,7 +108,7 @@ export const HomePage: React.FC = () => {
   return (
     <div className="space-y-14 sm:space-y-20 md:space-y-24 pb-16 sm:pb-24">
       <SEO
-        title="Maison Arôme — Чистая эстетика оригинальной парфюмерии"
+        title="Maison Arôme — Оригинальная парфюмерия и распивы от 1 мл"
         description="Концептуальный интернет-магазин оригинальной парфюмерии Maison Arôme. Распивы от 1 мл и целые флаконы. 100% оригинал, проверка батч-кодов, доставка по РФ."
         canonical="https://maison-arome.ru"
         schema={homeSchema}
