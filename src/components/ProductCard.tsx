@@ -1,30 +1,90 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Perfume, VolumeOption } from '../types';
 import { useShop } from '../context/ShopContext';
 import { Heart, Plus, Minus, Check } from 'lucide-react';
-
-const PLACEHOLDER = '/assets/placeholder-product.svg';
+import { saveCatalogReturnState } from '../utils/catalogNavigation';
+import { ProductImagePlaceholder, isMissingProductImage } from './ProductImagePlaceholder';
 
 interface ProductCardProps {
   perfume: Perfume;
 }
 
+const NON_VOLUME_ITEM_RE =
+  /(?:пакет|косметичк|сумк|ресниц|зеркал|щ[её]тк|расч[её]ск|брашинг|плойк|выпрямител|машинк|фен\b|палитр|кист[ьи]|спонж|чехол|бигуд|зажим|шпильк)/i;
+
+const normalizeUnit = (rawUnit: string): string => {
+  const u = rawUnit.toLowerCase();
+  if (u === 'ml' || u === 'мл') return 'мл';
+  if (u === 'l' || u === 'л') return 'л';
+  return 'г';
+};
+
+const extractVolumeFromName = (name?: string): string | null => {
+  if (!name) return null;
+  const setMatch = name.match(/(\d+)\s*[xх×*]\s*(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g)(?:[\s,;\.\]\)\+]|$)/i);
+  if (setMatch) {
+    return `${setMatch[1]}×${setMatch[2].replace(',', '.')} ${normalizeUnit(setMatch[3])}`;
+  }
+  const singleMatch = name.match(/(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g|л|l)(?:[\s,;\.\]\)\+]|$)/i);
+  if (singleMatch) {
+    return `${singleMatch[1].replace(',', '.')} ${normalizeUnit(singleMatch[2])}`;
+  }
+  return null;
+};
+
 const getShortVolumeLabel = (vol: VolumeOption): string => {
   if (vol.label) {
-    const match = vol.label.match(/^(\d+(?:[.,]\d+)?\s*(?:мл|ml|г|g|л|l))/i);
-    if (match) return match[1].replace(/ml/i, 'мл').replace(/g/i, 'г').replace(/l/i, 'л');
+    const setMatch = vol.label.match(/(\d+)\s*[xх×*]\s*(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g)/i);
+    if (setMatch) {
+      return `${setMatch[1]}×${setMatch[2].replace(',', '.')} ${normalizeUnit(setMatch[3])}`;
+    }
+    const match = vol.label.match(/^(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g|л|l)/i);
+    if (match) {
+      return `${match[1].replace(',', '.')} ${normalizeUnit(match[2])}`;
+    }
     const cleaned = vol.label.replace(/\s*\((?:отливант|флакон|тестер|пробник)[^\)]*\)/gi, '').trim();
     if (cleaned) return cleaned;
     return vol.label;
   }
   if (vol.volumeMl) {
-    return `${Math.round(vol.volumeMl)} мл`;
+    return `${Math.round(vol.volumeMl * 100) / 100} мл`;
   }
   return '100 мл';
 };
 
+const getSingleVolumeLabel = (vol: VolumeOption | undefined, productName?: string): string | null => {
+  if (productName) {
+    const setMatch = productName.match(/(\d+)\s*[xх×*]\s*(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g)(?:[\s,;\.\]\)\+]|$)/i);
+    if (setMatch) {
+      return `${setMatch[1]}×${setMatch[2].replace(',', '.')} ${normalizeUnit(setMatch[3])}`;
+    }
+  }
+
+  if (vol) {
+    if (vol.type === 'vol_1_мл_bottle' && vol.volumeMl === 1) {
+      const fromName = extractVolumeFromName(productName);
+      if (fromName) return fromName;
+      if (NON_VOLUME_ITEM_RE.test(productName || '')) return null;
+    }
+
+    const base = getShortVolumeLabel(vol);
+    if (!base) return extractVolumeFromName(productName);
+
+    const isTester = /тестер/i.test(vol.label || '') || vol.type.includes('tester');
+    if (isTester) return `${base} (тестер)`;
+
+    const isDecant = /отливант/i.test(vol.label || '') || vol.type.includes('decant');
+    if (isDecant) return `${base} (отливант)`;
+
+    return base;
+  }
+
+  return extractVolumeFromName(productName);
+};
+
 export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
+  const location = useLocation();
   const { cart, addToCart, updateCartQuantity, removeFromCart, isInWishlist, toggleWishlist } = useShop();
 
   const defaultVolume: VolumeOption = perfume.volumes?.[0] || {
@@ -37,13 +97,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
 
   const [selectedVolume, setSelectedVolume] = useState<VolumeOption>(defaultVolume);
   const [isAddedAnim, setIsAddedAnim] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
   const isFavorite = isInWishlist(perfume.id);
 
-  React.useEffect(() => {
-    if (perfume.volumes?.length) {
-      setSelectedVolume(perfume.volumes[0]);
-    }
-  }, [perfume.id, perfume.volumes]);
+  const primaryImage = perfume.images?.[0];
+  const showPlaceholder = imageFailed || isMissingProductImage(primaryImage);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [primaryImage]);
 
   const cartItemId = `${perfume.id}-${selectedVolume.type}`;
   const cartItem = cart.find(item => item.id === cartItemId);
@@ -83,13 +145,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
   const isDecantCategory = perfume.category === 'decants' || perfume.category === 'decant' || perfume.kindLabel === 'РАСПИВ';
 
   const uniqueVolumes = React.useMemo(() => {
-    const map = new Map<number, VolumeOption>();
-    for (const v of perfume.volumes || []) {
-      if (isDecantCategory && v.volumeMl > 30) continue;
-      const ml = Math.round(v.volumeMl);
-      const existing = map.get(ml);
-      if (!existing || v.price < existing.price) {
-        map.set(ml, v);
+    const source = perfume.volumes || [];
+    const filtered = isDecantCategory ? source.filter(v => v.volumeMl <= 30) : source;
+    const list = filtered.length > 0 ? filtered : source;
+
+    const map = new Map<string, VolumeOption>();
+    for (const v of list) {
+      const unitKey = /гр|г|g\b/i.test(v.label || '') ? 'g' : 'ml';
+      const key = `${Math.round(v.volumeMl * 100) / 100}_${unitKey}`;
+      const existing = map.get(key);
+      const isCurrentTester = /тестер/i.test(v.label || '') || v.type.includes('tester');
+      const isExistingTester = existing ? (/тестер/i.test(existing.label || '') || existing.type.includes('tester')) : false;
+
+      if (!existing || v.price < existing.price || (v.price === existing.price && isExistingTester && !isCurrentTester)) {
+        map.set(key, v);
       }
     }
     return Array.from(map.values()).sort((a, b) => a.volumeMl - b.volumeMl || a.price - b.price);
@@ -103,6 +172,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
     return uniqueVolumes.slice(0, 4);
   }, [uniqueVolumes, isDecantCategory]);
 
+  const singleVolumeLabel = React.useMemo(
+    () => (displayedVolumes.length <= 1 ? getSingleVolumeLabel(displayedVolumes[0] ?? perfume.volumes?.[0], perfume.name) : null),
+    [displayedVolumes, perfume.volumes, perfume.name]
+  );
+
+  useEffect(() => {
+    if (displayedVolumes.length > 0) {
+      setSelectedVolume(displayedVolumes[0]);
+    } else if (perfume.volumes?.length) {
+      setSelectedVolume(perfume.volumes[0]);
+    }
+  }, [perfume.id, displayedVolumes, perfume.volumes]);
+
   const hasDiscount = !!perfume.oldPrice || (perfume.discountPercent && perfume.discountPercent > 0);
   const baseMinPrice = perfume.minPrice ?? 0;
   const calculatedOldPrice = perfume.oldPrice
@@ -113,10 +195,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
   const discountTag = perfume.discountPercent ? `-${perfume.discountPercent}%` : '-10%';
 
   const productUrl = `/product/${encodeURIComponent(perfume.slug || perfume.id)}`;
+  const isOnCatalog = location.pathname === '/catalog';
+  const catalogUrl = isOnCatalog ? `${location.pathname}${location.search}` : undefined;
+  const linkState = catalogUrl ? { fromCatalog: catalogUrl } : undefined;
+
+  const handleOpenProduct = () => {
+    if (catalogUrl) {
+      saveCatalogReturnState(catalogUrl, window.scrollY);
+    }
+  };
 
   return (
     // Clean White Card with NO Grey Box, NO Borders, NO Contour (The Act & Blissful Reference 4)
-    <div className="bg-white p-2 sm:p-3 relative flex flex-col justify-between group transition-all duration-300 select-none">
+    <div className="bg-white p-2 sm:p-3 relative flex flex-col justify-between min-w-0 group transition-all duration-300 select-none">
       <div>
         {/* Top Floating Area: Badges & Wishlist */}
         <div className="flex items-center justify-between gap-1.5 mb-1 min-h-[26px]">
@@ -158,23 +249,29 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
         </div>
 
         {/* 1. Flacon Image on Pure White Background (Zero boxes/rectangles) */}
-        <Link to={productUrl} className="block relative aspect-square my-2 flex items-center justify-center overflow-hidden bg-white">
-          <img
-            src={perfume.images?.[0] || PLACEHOLDER}
-            alt={`${perfume.brand || ''} ${perfume.name || ''}`}
-            className="w-full h-full object-contain p-1 group-hover:scale-105 transition-transform duration-300 ease-out"
-            loading="lazy"
-            decoding="async"
-            onError={e => {
-              e.currentTarget.onerror = null;
-              e.currentTarget.src = PLACEHOLDER;
-            }}
-          />
+        <Link
+          to={productUrl}
+          state={linkState}
+          onClick={handleOpenProduct}
+          className="block relative aspect-square my-2 flex items-center justify-center overflow-hidden bg-white"
+        >
+          {showPlaceholder ? (
+            <ProductImagePlaceholder variant="card" />
+          ) : (
+            <img
+              src={primaryImage}
+              alt={`${perfume.brand || ''} ${perfume.name || ''}`}
+              className="w-full h-full object-contain p-1 group-hover:scale-105 transition-transform duration-300 ease-out"
+              loading="lazy"
+              decoding="async"
+              onError={() => setImageFailed(true)}
+            />
+          )}
         </Link>
 
-        {/* 2. Volume Selectors: Clean Pill Chips */}
-        {displayedVolumes.length > 1 && (
-          <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap my-2">
+        {/* 2. Volume Selectors or Single Volume Badge */}
+        {displayedVolumes.length > 1 ? (
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap my-2 min-h-[26px]">
             {displayedVolumes.map(vol => {
               const isSelected = selectedVolume?.type === vol.type || selectedVolume?.volumeMl === vol.volumeMl;
               const shortLabel = getShortVolumeLabel(vol);
@@ -187,7 +284,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
                     e.stopPropagation();
                     setSelectedVolume(vol);
                   }}
-                  className={`px-2.5 py-1 rounded-full text-[11px] transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] transition-all cursor-pointer tabular-nums ${
                     isSelected
                       ? 'bg-black text-white font-medium shadow-xs'
                       : 'bg-zinc-100/80 hover:bg-zinc-200/80 text-zinc-700 font-normal'
@@ -198,7 +295,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
               );
             })}
           </div>
-        )}
+        ) : singleVolumeLabel ? (
+          <div className="flex items-center my-2 min-h-[26px]">
+            <span className="inline-flex items-center max-w-full truncate px-2.5 py-1 rounded-full text-[11px] font-normal text-zinc-700 bg-zinc-100/80 tabular-nums">
+              {singleVolumeLabel}
+            </span>
+          </div>
+        ) : null}
 
         {/* 3. Product Info: Bold Clean Brand + Name + Verified Luxury Analog Pill */}
         <div className="mt-2 space-y-1">
@@ -208,6 +311,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ perfume }) => {
 
           <Link
             to={productUrl}
+            state={linkState}
+            onClick={handleOpenProduct}
             className="block text-xs sm:text-sm font-light text-zinc-700 leading-snug line-clamp-2 hover:text-black transition-colors text-delicate"
           >
             {perfume.name}

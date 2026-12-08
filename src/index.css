@@ -1,4 +1,6 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "../src";
+@source "../index.html";
 
 /* Disable system prefers-color-scheme: dark so site stays strictly light theme */
 @custom-variant dark (&:where(.never-match-dark));
@@ -238,4 +240,100 @@
   font-weight: 400;
   letter-spacing: -0.025em;
   color: #09090B;
+}
+
+.slide-dot-mobile {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.slide-dot-desktop {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.hero-slider-root {
+  overflow-x: clip;
+  overflow-y: hidden;
+}
+
+.hero-mobile-stage {
+  height: max(565px, min(158.333vw, calc(91vw + 295px)));
+}
+
+@media (max-width: 359px) {
+  .hero-mobile-media {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 7%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 7%);
+  }
+}
+
+.hero-track {
+  will-change: transform;
+}
+
+.hero-track-animated {
+  transition: transform 750ms cubic-bezier(0.45, 0, 0.15, 1);
+}
+
+@media (min-width: 768px) {
+  .hero-desktop-stage {
+    --hero-h: clamp(370px, 48vw, 480px);
+    --hero-copy-left: max(55.5%, calc(1.13 * var(--hero-h)));
+    height: var(--hero-h);
+  }
+
+  .hero-desktop-copy {
+    left: var(--hero-copy-left);
+    width: min(360px, calc(100% - var(--hero-copy-left) - 24px));
+  }
+}
+
+@media (min-width: 1024px) {
+  .hero-desktop-stage {
+    --hero-h: clamp(490px, 50vw, 620px);
+    --hero-copy-left: max(56%, calc(1.14 * var(--hero-h)));
+  }
+
+  .hero-desktop-copy {
+    width: min(420px, calc(100% - var(--hero-copy-left) - 32px));
+  }
+}
+
+@media (min-width: 1280px) {
+  .hero-desktop-stage {
+    --hero-h: clamp(540px, min(calc(41.5vw + 200px), calc(100svh - 132px)), 980px);
+    --hero-copy-left: max(54%, calc(1.14 * var(--hero-h)));
+  }
+
+  .hero-desktop-copy {
+    width: min(440px, calc(100% - var(--hero-copy-left) - 32px));
+  }
+}
+
+@keyframes heroEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+[data-enter] {
+  animation: heroEnter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-enter] {
+    animation: none;
+  }
+
+  .hero-track-animated {
+    transition: none;
+  }
 }

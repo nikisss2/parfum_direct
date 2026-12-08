@@ -114,14 +114,14 @@ function loadFile(): CatalogFile {
 }
 
 function extractVolumeOption(name: string, price: number, existing?: VolumeOption, isPerfume: boolean = true): VolumeOption {
-  const m = name.match(/(\d+(?:[.,]\d+)?)\s*(мл|ml|г|g|л|l)(?:[\s,;\.\]\)]|$)/i);
+  const m = name.match(/(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g|л|l)(?:[\s,;\.\]\)]|$)/i);
   let volMl = existing?.volumeMl ?? 1;
   let unit = 'мл';
   if (m) {
     volMl = parseFloat(m[1].replace(',', '.'));
     const u = m[2].toLowerCase();
     if (u === 'l' || u === 'л') volMl *= 1000;
-    else if (u === 'g' || u === 'г') unit = 'г';
+    else if (u === 'g' || u === 'г' || u === 'гр') unit = 'г';
   } else if (existing?.volumeMl && existing.volumeMl > 0) {
     volMl = existing.volumeMl;
   }
@@ -1104,6 +1104,14 @@ function getQueryTokenVariants(token: string): string[] {
 
 export function toListItem(p: CatalogProduct) {
   const image = resolveProductImage(p);
+  const rawVolumes = Array.isArray(p.volumes) ? p.volumes : [];
+  const hasExplicitVolumeInName = /(\d+(?:[.,]\d+)?)\s*(мл|ml|гр|г|g|л|l)(?:[\s,;\.\]\)]|$)/i.test(p.name || '');
+  const volumes =
+    rawVolumes.length > 0
+      ? rawVolumes
+      : hasExplicitVolumeInName
+        ? [extractVolumeOption(p.name, p.minPrice, undefined, p.kind === 'perfume')]
+        : [];
   return {
     id: p.id,
     slug: p.slug,
@@ -1125,7 +1133,7 @@ export function toListItem(p: CatalogProduct) {
     isNew: p.isNew,
     rating: formatStrictRating(p.rating, p.id),
     reviewsCount: p.reviewsCount,
-    volumes: p.volumes,
+    volumes,
     notes: p.notes,
     allNotes: p.allNotes,
   };

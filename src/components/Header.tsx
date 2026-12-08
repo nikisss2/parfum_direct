@@ -199,9 +199,9 @@ export const Header: React.FC = () => {
     <>
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-zinc-200/70 shadow-2xs">
         {/* Row 1: Logo & Nav Actions */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-4 relative">
+        <div className="max-w-7xl mx-auto px-3 min-[380px]:px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-2 min-[380px]:gap-4 relative">
           {/* Left section: Hamburger (Mobile) */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-[40px] sm:min-w-[170px]">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-[36px] min-[380px]:min-w-[40px] sm:min-w-[170px]">
             <button
               type="button"
               onClick={() => setNavDrawerTab(navDrawerTab ? null : 'catalog')}
@@ -213,27 +213,27 @@ export const Header: React.FC = () => {
           </div>
 
           {/* Center section: Logo Centered prominently */}
-          <div className="flex-1 flex justify-center items-center">
+          <div className="flex-1 min-w-0 flex justify-center items-center">
             <Link
               to="/"
-              className="flex items-center justify-center select-none group py-1"
+              className="flex items-center justify-center select-none group py-1 shrink-0"
               aria-label="Maison Arôme — На главную"
             >
               <img
                 src="/assets/branding/логотип_2.png"
                 alt="Maison Arôme"
-                className="h-8 sm:h-10 md:h-11 w-auto object-contain transition-opacity duration-200"
+                className="h-7 min-[380px]:h-8 sm:h-10 md:h-11 w-auto max-w-none object-contain transition-opacity duration-200"
               />
             </Link>
           </div>
 
           {/* Right section: Clean Rounded Pill Actions: Search, Wishlist, Account, Cart */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-[120px] sm:min-w-[170px] justify-end">
+          <div className="flex items-center gap-0.5 min-[380px]:gap-1.5 sm:gap-2 shrink-0 min-w-0 min-[380px]:min-w-[120px] sm:min-w-[170px] justify-end">
             {/* 1. Search Icon Button */}
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors cursor-pointer"
+              className="p-2 min-[380px]:p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors cursor-pointer"
               aria-label="Поиск по ароматам"
               title="Поиск"
             >
@@ -243,7 +243,7 @@ export const Header: React.FC = () => {
             {/* 2. Wishlist Button */}
             <Link
               to="/wishlist"
-              className="p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors relative"
+              className="p-2 min-[380px]:p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors relative"
               aria-label="Избранное"
               title="Избранное"
             >
@@ -258,7 +258,7 @@ export const Header: React.FC = () => {
             {/* 3. Account / Profile Button */}
             <Link
               to="/account"
-              className="p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors flex items-center gap-1.5"
+              className="p-2 min-[380px]:p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors flex items-center gap-1.5"
               aria-label="Личный кабинет"
               title="Профиль"
             >
@@ -273,7 +273,7 @@ export const Header: React.FC = () => {
             {/* 4. Cart Button - Rounded Pill Accent Button (The Act style) */}
             <Link
               to="/cart"
-              className="pill-btn-black py-2 px-4 sm:px-5 rounded-full text-xs font-medium flex items-center gap-2 cursor-pointer shadow-xs ml-1"
+              className="pill-btn-black py-2 px-3 min-[380px]:px-4 sm:px-5 rounded-full text-xs font-medium flex items-center gap-2 cursor-pointer shadow-xs ml-0.5 min-[380px]:ml-1"
               aria-label="Корзина"
               title="Корзина"
             >

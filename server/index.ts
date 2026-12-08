@@ -1357,7 +1357,9 @@ app.get('*', (req, res, next) => {
 app.listen(PORT, () => {
   reloadCatalog();
   ensureAdminAccount();
-  startTelegramBot();
+  if (process.env.DISABLE_TELEGRAM_BOT !== '1') {
+    startTelegramBot();
+  }
   const { meta } = getCatalog();
   console.log(`API http://localhost:${PORT} — товаров: ${meta.count}`);
 });

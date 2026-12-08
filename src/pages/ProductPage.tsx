@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useLocation, useNavigate } from 'react-router-dom';
 import { fetchProductBySlug, fetchRecommendations, listItemToPerfume } from '../api/catalog';
 import { VolumeOption, Perfume } from '../types';
 import { useShop } from '../context/ShopContext';
 import { ProductCard } from '../components/ProductCard';
+import { ProductImagePlaceholder, isMissingProductImage } from '../components/ProductImagePlaceholder';
 import { SEO } from '../components/SEO';
 import { BatchCodeModal } from '../components/BatchCodeModal';
+import { getLastCatalogUrl } from '../utils/catalogNavigation';
 import {
   Star,
   Heart,
@@ -31,6 +33,8 @@ function volumeShortLabel(vol: VolumeOption): string {
 
 export const ProductPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { cart, addToCart, updateCartQuantity, removeFromCart, isInWishlist, toggleWishlist } = useShop();
 
   const [perfume, setPerfume] = useState<Perfume | null>(null);
@@ -38,12 +42,29 @@ export const ProductPage: React.FC = () => {
   const [frequentlyBoughtPerfumes, setFrequentlyBoughtPerfumes] = useState<Perfume[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [mainImageFailed, setMainImageFailed] = useState(false);
+  const [thumbImageFailed, setThumbImageFailed] = useState(false);
   const [selectedVolume, setSelectedVolume] = useState<VolumeOption | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [addedSuccess, setAddedSuccess] = useState(false);
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+
+  const routeState = location.state as { fromCatalog?: string } | null;
+  const savedCatalogUrl = getLastCatalogUrl();
+  const backCatalogUrl = routeState?.fromCatalog || savedCatalogUrl || '/catalog';
+
+  const handleBackToCatalog = (e?: React.MouseEvent) => {
+    if (e) e.preventDefault();
+    if (routeState?.fromCatalog && window.history.length > 1) {
+      navigate(-1);
+      return;
+    }
+    navigate(backCatalogUrl, {
+      state: savedCatalogUrl ? { restoreCatalogScroll: true } : undefined,
+    });
+  };
 
   const handleShare = async () => {
     if (!perfume) return;
@@ -94,6 +115,8 @@ export const ProductPage: React.FC = () => {
   useEffect(() => {
     if (!slug) return;
     setLoading(true);
+    setMainImageFailed(false);
+    setThumbImageFailed(false);
     fetchProductBySlug(slug)
       .then(p => {
         setPerfume(p);
@@ -183,7 +206,8 @@ export const ProductPage: React.FC = () => {
         <h1 className="text-2xl font-light text-zinc-900">Товар не найден</h1>
         <p className="text-xs text-zinc-500 font-light mt-1">Возможно, позиция была распродана или перемещена.</p>
         <Link
-          to="/catalog"
+          to={backCatalogUrl}
+          onClick={handleBackToCatalog}
           className="mt-6 inline-flex items-center gap-2 pill-btn-black py-3 px-7 rounded-full text-xs font-light"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -193,14 +217,20 @@ export const ProductPage: React.FC = () => {
     );
   }
 
+  const activeImage = perfume.images?.[activeImageIndex] || perfume.images?.[0];
+  const primaryImage = perfume.images?.[0];
+  const hasRealPrimaryImage = !isMissingProductImage(primaryImage);
+  const showMainPlaceholder = mainImageFailed || isMissingProductImage(activeImage);
+  const showThumbPlaceholder = thumbImageFailed || !hasRealPrimaryImage;
+
   const productSchema = {
     '@context': 'https://schema.org',
     '@graph': [
       {
         '@type': 'Product',
         name: `${perfume.brand} ${perfume.name}`,
-        image: perfume.images && perfume.images.length > 0
-          ? (perfume.images[0].startsWith('http') ? perfume.images[0] : `https://maison-arome.ru${perfume.images[0]}`)
+        image: hasRealPrimaryImage && primaryImage
+          ? (primaryImage.startsWith('http') ? primaryImage : `https://maison-arome.ru${primaryImage}`)
           : 'https://maison-arome.ru/favicon-512.png',
         description: perfume.description || `Оригинальный аромат ${perfume.brand} ${perfume.name}. Распивы от 1 мл и целые флаконы. 100% гарантия подлинности.`,
         sku: perfume.sku || String(perfume.id),
@@ -266,34 +296,58 @@ export const ProductPage: React.FC = () => {
         title={`${perfume.brand} ${perfume.name} — купить оригинал | Maison Arôme`}
         description={`Купить оригинальный ${perfume.brand} ${perfume.name} в интернет-магазине Maison Arôme. Распивы от 1 мл и целые флаконы от ${displayPrice} ₽. 100% оригинал, доставка по РФ.`}
         canonical={`https://maison-arome.ru/product/${perfume.slug || perfume.id}`}
-        ogImage={perfume.images?.[0]}
+        ogImage={hasRealPrimaryImage ? primaryImage : undefined}
         ogType="product"
         schema={productSchema}
       />
 
-      {/* Breadcrumbs */}
-      <nav className="flex items-center gap-2 text-xs text-zinc-400 mb-6 sm:mb-8 overflow-x-auto no-scrollbar font-light">
-        <Link to="/" className="hover:text-black transition-colors shrink-0">Главная</Link>
-        <ChevronRight className="w-3 h-3 shrink-0 text-zinc-300" />
-        <Link to="/catalog" className="hover:text-black transition-colors shrink-0">Каталог</Link>
-        <ChevronRight className="w-3 h-3 shrink-0 text-zinc-300" />
-        <span className="text-zinc-950 font-normal truncate">{perfume.brand}</span>
-      </nav>
+      {/* Back button & Breadcrumbs */}
+      <div className="flex items-center gap-3 mb-6 sm:mb-8 min-w-0">
+        <button
+          type="button"
+          onClick={handleBackToCatalog}
+          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-zinc-200 text-xs font-normal text-zinc-700 hover:border-black hover:text-black active:scale-[0.98] transition-colors duration-150 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Назад</span>
+        </button>
+        <nav
+          aria-label="Хлебные крошки"
+          className="flex items-center gap-2 text-xs text-zinc-400 overflow-x-auto no-scrollbar font-light min-w-0"
+        >
+          <Link to="/" className="hover:text-black transition-colors shrink-0">Главная</Link>
+          <ChevronRight className="w-3 h-3 shrink-0 text-zinc-300" />
+          <Link
+            to={backCatalogUrl}
+            onClick={handleBackToCatalog}
+            className="hover:text-black transition-colors shrink-0"
+          >
+            Каталог
+          </Link>
+          <ChevronRight className="w-3 h-3 shrink-0 text-zinc-300" />
+          <span className="text-zinc-950 font-normal truncate">{perfume.brand}</span>
+        </nav>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start">
         {/* Left Column: Pure White Borderless Product Presentation */}
         <div className="lg:col-span-6 relative">
-          <div className="relative aspect-square sm:aspect-[4/5] bg-white rounded-[32px] flex items-center justify-center p-6 sm:p-12 overflow-hidden border border-zinc-200/60 shadow-2xs">
-            <img
-              src={perfume.images[activeImageIndex] || perfume.images[0] || '/assets/placeholder-product.svg'}
-              alt={`${perfume.brand} ${perfume.name}`}
-              className="w-full h-full object-contain object-center transition-transform duration-500 ease-out hover:scale-105"
-              decoding="async"
-              onError={e => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = '/assets/placeholder-product.svg';
-              }}
-            />
+          <div
+            className={`relative aspect-square sm:aspect-[4/5] bg-white rounded-[32px] flex items-center justify-center overflow-hidden border border-zinc-200/60 shadow-2xs ${
+              showMainPlaceholder ? 'p-4 sm:p-6' : 'p-6 sm:p-12'
+            }`}
+          >
+            {showMainPlaceholder ? (
+              <ProductImagePlaceholder variant="detail" />
+            ) : (
+              <img
+                src={activeImage}
+                alt={`${perfume.brand} ${perfume.name}`}
+                className="w-full h-full object-contain object-center transition-transform duration-300 ease-out hover:scale-105"
+                decoding="async"
+                onError={() => setMainImageFailed(true)}
+              />
+            )}
 
             {/* Top floating actions */}
             <div className="absolute top-4 right-4 flex items-center gap-2">
@@ -622,7 +676,8 @@ export const ProductPage: React.FC = () => {
               </p>
             </div>
             <Link
-              to="/catalog"
+              to={backCatalogUrl}
+              onClick={handleBackToCatalog}
               className="pill-btn-outline py-2 px-5 text-xs font-light shrink-0 flex items-center gap-1.5"
             >
               <span>В каталог</span>
@@ -675,11 +730,16 @@ export const ProductPage: React.FC = () => {
         <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200/80 shadow-[0_-4px_30px_rgba(0,0,0,0.06)] pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 px-4 sm:px-6 animate-in slide-in-from-bottom duration-300">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={perfume.images[0] || '/assets/placeholder-product.svg'}
-                alt=""
-                className="w-10 h-10 object-contain rounded-full bg-zinc-50 border border-zinc-200/70 shrink-0 p-1"
-              />
+              {showThumbPlaceholder ? (
+                <ProductImagePlaceholder variant="thumb" />
+              ) : (
+                <img
+                  src={primaryImage}
+                  alt=""
+                  className="w-10 h-10 object-contain rounded-full bg-zinc-50 border border-zinc-200/70 shrink-0 p-1"
+                  onError={() => setThumbImageFailed(true)}
+                />
+              )}
               <div className="min-w-0">
                 <div className="text-[10px] uppercase font-semibold text-zinc-400 truncate tracking-wider">
                   {perfume.brand}

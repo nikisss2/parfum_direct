@@ -1,52 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000" role="img" aria-label="Здесь скоро будет фотография">
-  <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fafafa" />
-      <stop offset="100%" stop-color="#f4f4f5" />
-    </linearGradient>
-    <linearGradient id="bottleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#f4f4f5" />
-      <stop offset="100%" stop-color="#e4e4e7" />
-    </linearGradient>
-    <linearGradient id="capGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#d4d4d8" />
-      <stop offset="100%" stop-color="#a1a1aa" />
-    </linearGradient>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800" role="img" aria-label="Maison Arôme — фото скоро появится">
+  <rect width="800" height="800" rx="48" fill="#F7F7F8" />
+  <rect x="20" y="20" width="760" height="760" rx="36" fill="none" stroke="#E4E4E7" stroke-width="2" />
 
-  <!-- Background -->
-  <rect width="800" height="1000" fill="url(#bgGrad)" />
-  
-  <!-- Subtle Card Frame -->
-  <rect x="36" y="36" width="728" height="928" rx="28" fill="#ffffff" stroke="#e4e4e7" stroke-width="1.5" />
-
-  <!-- Perfume Bottle Illustration -->
-  <g transform="translate(400, 390)">
-    <!-- Aura / Shadow glow -->
-    <ellipse cx="0" cy="180" rx="120" ry="24" fill="#000000" opacity="0.04" />
-    
-    <!-- Sprayer nozzle / neck -->
-    <rect x="-18" y="-120" width="36" height="30" rx="4" fill="url(#capGrad)" />
-    <!-- Spray cap -->
-    <rect x="-30" y="-180" width="60" height="64" rx="8" fill="url(#capGrad)" />
-    <line x1="-30" y1="-148" x2="30" y2="-148" stroke="#ffffff" stroke-width="1.5" opacity="0.4" />
-
-    <!-- Bottle Body (Geometric luxury glass silhouette) -->
-    <rect x="-105" y="-90" width="210" height="250" rx="20" fill="url(#bottleGrad)" stroke="#d4d4d8" stroke-width="2" />
-    <!-- Inner glass facet -->
-    <rect x="-85" y="-70" width="170" height="210" rx="12" fill="#ffffff" opacity="0.6" stroke="#e4e4e7" stroke-width="1.5" />
-
-    <!-- Label plaque on bottle -->
-    <rect x="-60" y="-15" width="120" height="80" rx="6" fill="#ffffff" stroke="#e4e4e7" stroke-width="1.2" />
-    <line x1="-36" y1="12" x2="36" y2="12" stroke="#d4d4d8" stroke-width="2" stroke-linecap="round" />
-    <line x1="-24" y1="28" x2="24" y2="28" stroke="#e4e4e7" stroke-width="1.5" stroke-linecap="round" />
+  <g transform="translate(220, 150) scale(0.3515625)">
+    <g transform="translate(0, 1024) scale(0.1, -0.1)" fill="#18181B" fill-opacity="0.82" stroke="none">
+      <path d="M6715 7070 c-3 -5 -39 -103 -80 -217 -40 -114 -121 -343 -180 -507 -58 -165 -167 -471 -241 -680 -75 -209 -136 -382 -137 -383 -2 -1 -23 3 -47 8 -78 18 -290 27 -407 18 -311 -25 -601 -159 -748 -346 -91 -116 -135 -243 -135 -392 0 -201 97 -378 268 -489 386 -249 1029 -124 1297 253 49 69 101 173 111 223 6 29 4 32 -17 32 -20 0 -28 -10 -48 -62 -167 -437 -803 -660 -1250 -441 -95 47 -213 160 -254 245 -84 174 -71 386 32 545 110 168 314 297 560 355 173 40 622 31 613 -12 -3 -12 -199 -569 -320 -910 -27 -75 -27 -75 -30 409 l-2 484 -73 -7 c-147 -14 -333 -66 -413 -115 -31 -19 -31 -19 -37 -313 -4 -161 -5 -372 -4 -468 2 -175 2 -175 72 -200 64 -22 84 -24 240 -24 115 0 186 5 220 15 50 14 50 14 123 224 139 397 314 890 318 894 2 2 51 -13 110 -33 414 -143 776 -463 979 -867 83 -163 244 -586 291 -764 22 -80 18 -166 -8 -206 -44 -66 -181 -109 -349 -109 -59 0 -59 0 -59 -30 0 -30 0 -30 745 -30 745 0 745 0 745 30 0 29 -2 30 -42 30 -78 1 -182 20 -234 44 -148 68 -189 148 -439 861 -175 497 -498 1412 -675 1910 -43 121 -138 389 -210 595 -175 496 -147 440 -219 440 -33 0 -63 -4 -66 -10z m4 -1185 c206 -594 369 -1064 432 -1239 27 -77 49 -142 49 -144 0 -3 -19 21 -42 54 -158 223 -343 394 -574 530 -113 66 -190 101 -316 143 -54 18 -98 36 -98 41 0 7 248 711 342 968 22 62 42 111 44 109 2 -1 75 -210 163 -462z" />
+      <path d="M2000 7042 c0 -29 0 -29 118 -35 165 -8 269 -45 330 -117 30 -35 61 -120 72 -195 8 -57 10 -515 8 -1600 -4 -1415 -5 -1525 -21 -1586 -50 -187 -156 -257 -417 -276 -90 -6 -90 -6 -90 -34 0 -29 0 -29 575 -29 575 0 575 0 575 29 0 28 0 28 -97 35 -308 22 -401 104 -433 381 -11 104 -14 3143 -3 3131 4 -4 13 -24 19 -44 7 -20 53 -154 102 -297 162 -467 248 -714 390 -1125 141 -409 373 -1077 585 -1685 166 -477 145 -430 196 -430 43 0 43 0 91 145 27 80 301 906 610 1835 309 930 563 1691 564 1692 0 1 0 -352 -2 -784 -2 -639 0 -785 10 -781 152 59 282 89 441 103 l77 7 0 607 c0 730 6 802 77 904 51 73 191 117 374 117 69 0 69 0 69 30 0 30 0 30 -532 30 l-533 0 -404 -1218 c-550 -1661 -623 -1874 -631 -1865 -4 4 -23 55 -43 113 -19 58 -126 371 -237 695 -111 325 -264 772 -340 995 -189 554 -394 1154 -418 1220 -19 55 -19 55 -550 58 -532 2 -532 2 -532 -26z" />
+      <path d="M5177 3733 c-14 -412 -69 -481 -394 -500 -113 -6 -113 -6 -113 -35 0 -28 0 -28 770 -28 770 0 770 0 770 30 0 30 0 30 -64 30 -94 0 -215 19 -266 41 -128 57 -168 161 -175 463 -4 171 -4 171 -47 166 -24 -3 -110 -5 -193 -5 -133 0 -182 6 -266 31 -14 4 -17 -19 -22 -193z" />
+    </g>
   </g>
 
-  <!-- Clean Typography -->
-  <text x="400" y="650" text-anchor="middle" fill="#27272a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" letter-spacing="-0.3">
-    Здесь скоро будет фотография
+  <line x1="360" y1="536" x2="440" y2="536" stroke="#D4D4D8" stroke-width="2" />
+
+  <text x="400" y="592" text-anchor="middle" fill="#27272A" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="400" letter-spacing="-0.4">
+    Maison Arôme
   </text>
-  <text x="400" y="692" text-anchor="middle" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" letter-spacing="0.2">
-    Оригинальный товар · Фото перед отправкой
+  <text x="400" y="632" text-anchor="middle" fill="#71717A" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="300">
+    Фото скоро появится
   </text>
 </svg>

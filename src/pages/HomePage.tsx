@@ -14,6 +14,7 @@ import {
   Check
 } from 'lucide-react';
 import { FAQSection } from '../components/FAQSection';
+import { HeroSlider } from '../components/HeroSlider';
 import { ORDERS_GALLERY } from '../data/ordersGalleryData';
 import { SEO } from '../components/SEO';
 
@@ -113,77 +114,7 @@ export const HomePage: React.FC = () => {
         schema={homeSchema}
       />
 
-      {/* 1. HERO BANNER: Full-Width edge-to-edge as on theact.ru with Photo 5 (Amouage model) */}
-      <section className="relative w-full overflow-hidden bg-black min-h-[500px] sm:min-h-[600px] md:min-h-[680px] lg:min-h-[740px] flex items-center">
-        {/* Full-bleed Photo 5 */}
-        <div className="absolute inset-0 z-0">
-          <img
-            src="/assets/hero-original.png"
-            alt="Maison Arôme Селективная парфюмерия"
-            className="w-full h-full object-cover object-[78%_center] sm:object-center"
-            decoding="async"
-          />
-        </div>
-
-        {/* Cinematic dark overlay to make white text pop on the left */}
-        <div className="absolute inset-0 z-1 bg-gradient-to-r from-black/85 via-black/55 to-black/20 sm:from-black/80 sm:via-black/40 sm:to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/60 to-transparent z-1" />
-
-        {/* Content Container */}
-        <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 w-full py-16 sm:py-24 md:py-32 flex flex-col justify-between h-full min-h-[500px] sm:min-h-[600px] md:min-h-[680px] lg:min-h-[740px]">
-          {/* Top subtle bar inside banner */}
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] sm:text-xs font-light uppercase tracking-[0.24em] text-white/80">
-              Maison Arôme
-            </span>
-            <div className="hidden sm:flex items-center gap-6 text-[11px] uppercase tracking-[0.14em] text-white/70 font-light">
-              <span>Селектив</span>
-              <span>·</span>
-              <span>Распивы от 1 мл</span>
-              <span>·</span>
-              <span>Оригинал</span>
-            </div>
-          </div>
-
-          {/* Center-Left Content */}
-          <div className="max-w-2xl space-y-4 sm:space-y-6 my-auto pt-8 sm:pt-14">
-            <h1 className="text-3xl sm:text-5xl md:text-6xl lg:text-7xl font-light text-white tracking-tight leading-[1.08]">
-              44 730+ позиций. <br className="hidden sm:inline" />
-              Парфюмерия и профессиональный уход
-            </h1>
-
-            <p className="text-sm sm:text-base md:text-lg text-white font-normal leading-relaxed max-w-xl drop-shadow-md">
-              Оригинальные флаконы от мировых нишевых домов и распивы от 1 мл. 100% оригинал с гарантией подлинности и проверкой каждого батч-кода перед отправкой.
-            </p>
-
-            {/* Two Pill Buttons: White Solid + Outlined with Arrow */}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Link
-                to="/catalog"
-                className="bg-white text-zinc-950 hover:bg-zinc-100 rounded-full py-3 px-7 sm:py-3.5 sm:px-8 text-xs sm:text-sm font-medium transition-all shadow-lg active:scale-95"
-              >
-                В каталог
-              </Link>
-
-              <Link
-                to="/catalog?type=decant"
-                className="border border-white/70 hover:border-white bg-black/25 backdrop-blur-xs text-white hover:bg-white/10 rounded-full py-3 px-6 sm:py-3.5 sm:px-7 text-xs sm:text-sm font-light transition-all flex items-center gap-2 active:scale-95"
-              >
-                <span>Распивы от 1 мл</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          </div>
-
-          {/* Bottom right indicator dots */}
-          <div className="hidden sm:flex items-center gap-1.5 self-end opacity-60">
-            <span className="w-2 h-2 rounded-full bg-white"></span>
-            <span className="w-1.5 h-1.5 rounded-full bg-white/40"></span>
-            <span className="w-1.5 h-1.5 rounded-full bg-white/40"></span>
-            <span className="w-1.5 h-1.5 rounded-full bg-white/40"></span>
-          </div>
-        </div>
-      </section>
+      <HeroSlider />
 
       {/* 2. CATEGORY SWITCHER (Clean white cards, zero white squares, no superscripts) */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6">

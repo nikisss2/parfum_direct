@@ -1,13 +1,21 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { fetchBrands, fetchMeta, fetchProducts, fetchPopularNotes, listItemToPerfume } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { SEO } from '../components/SEO';
-import { Gender, Perfume, ProductKind, PRODUCT_KIND_OPTIONS } from '../types';
+import { Perfume, ProductKind, PRODUCT_KIND_OPTIONS } from '../types';
 import { isPureBrand } from '../data/brandsData';
+import {
+  buildPaginationItems,
+  clearLastCatalogScroll,
+  getLastCatalogScroll,
+  getLastCatalogUrl,
+  parsePageParam,
+} from '../utils/catalogNavigation';
 import { SlidersHorizontal, X, Search, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const PAGE_SIZE = 24;
+type SortOption = 'popular' | 'price_asc' | 'price_desc' | 'rating' | 'new';
 
 const ProductCardSkeleton: React.FC = () => (
   <div className="bg-white p-2 sm:p-3 relative flex flex-col justify-between animate-pulse select-none">
@@ -47,6 +55,8 @@ const ProductCardSkeleton: React.FC = () => (
 
 export const CatalogPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navType = useNavigationType();
 
   const initialKind = (searchParams.get('kind') as ProductKind | 'all' | null) || 'all';
   const initialCategory = searchParams.get('category') || searchParams.get('type') || 'all';
@@ -59,10 +69,15 @@ export const CatalogPage: React.FC = () => {
   const isSaleParam = searchParams.get('filter') === 'sale' || searchParams.get('filter') === 'discounts';
   const isAnalogsParam = searchParams.get('filter') === 'analogs';
   const isHitsParam = searchParams.get('filter') === 'hits';
+  const isNewParam = searchParams.get('filter') === 'new';
+  const initialSort: SortOption = (searchParams.get('sort') as SortOption | null) || (isNewParam ? 'new' : 'popular');
   const initialNotesParam = searchParams.get('notes') || searchParams.get('note');
   const initialNotes = initialNotesParam
     ? initialNotesParam.split(',').map(s => s.trim()).filter(Boolean)
     : [];
+  const initialMaxPriceRaw = Number(searchParams.get('maxPrice'));
+  const hasInitialMaxPrice = Number.isFinite(initialMaxPriceRaw) && initialMaxPriceRaw > 0;
+  const initialPrice = hasInitialMaxPrice ? initialMaxPriceRaw : 200000;
 
   const [selectedKind, setSelectedKind] = useState<ProductKind | 'all'>(initialKind);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
@@ -74,33 +89,56 @@ export const CatalogPage: React.FC = () => {
   const [onlyAnalogs, setOnlyAnalogs] = useState(isAnalogsParam);
   const [onlyHits, setOnlyHits] = useState(isHitsParam);
   const [priceMax, setPriceMax] = useState(200000);
-  const [priceRange, setPriceRange] = useState(200000);
-  const [debouncedPriceRange, setDebouncedPriceRange] = useState(200000);
-  const [sortBy, setSortBy] = useState<'popular' | 'price_asc' | 'price_desc' | 'rating' | 'new'>('popular');
+  const [priceRange, setPriceRange] = useState(initialPrice);
+  const [debouncedPriceRange, setDebouncedPriceRange] = useState(initialPrice);
+  const [sortBy, setSortBy] = useState<SortOption>(initialSort);
   const [catalogSearch, setCatalogSearch] = useState(initialQuery);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState<number>(() => parsePageParam(searchParams));
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [brandSearch, setBrandSearch] = useState('');
 
   const [products, setProducts] = useState<Perfume[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [initialLoading, setInitialLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [brands, setBrands] = useState<{ brand: string; count: number }[]>([]);
 
-  // Smooth scroll on page change only
+  const hasLoadedOnceRef = useRef(false);
+  const hasInitialMaxPriceRef = useRef(hasInitialMaxPrice);
+  const userChangedPriceRef = useRef(false);
+  const pendingScrollYRef = useRef<number | null>(null);
+
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [page]);
+    const routeState = location.state as { restoreCatalogScroll?: boolean } | null;
+    const isReturningToCatalog =
+      navType === 'POP' || Boolean(routeState?.restoreCatalogScroll);
+    const currentCatalogUrl = `${location.pathname}${location.search}`;
+
+    if (isReturningToCatalog) {
+      const savedUrl = getLastCatalogUrl();
+      const savedScroll = getLastCatalogScroll();
+      if (savedUrl === currentCatalogUrl && savedScroll !== null) {
+        pendingScrollYRef.current = savedScroll;
+        return;
+      }
+    }
+
+    pendingScrollYRef.current = null;
+    clearLastCatalogScroll();
+  }, [location.key, location.pathname, location.search, location.state, navType]);
 
   useEffect(() => {
     fetchMeta()
       .then(m => {
         setPriceMax(m.priceMax);
-        setPriceRange(prev => (prev > m.priceMax ? m.priceMax : prev));
-        setDebouncedPriceRange(prev => (prev > m.priceMax ? m.priceMax : prev));
+        if (!hasInitialMaxPriceRef.current) {
+          setPriceRange(m.priceMax);
+          setDebouncedPriceRange(m.priceMax);
+        } else {
+          setPriceRange(prev => (prev > m.priceMax ? m.priceMax : prev));
+          setDebouncedPriceRange(prev => (prev > m.priceMax ? m.priceMax : prev));
+        }
       })
       .catch(() => {});
 
@@ -109,15 +147,7 @@ export const CatalogPage: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Debounce price slider changes
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedPriceRange(priceRange);
-    }, 250);
-    return () => clearTimeout(t);
-  }, [priceRange]);
-
-  // Synchronize from searchParams when URL changes externally
+  // Synchronize from searchParams when URL changes externally (including Back/Forward)
   useEffect(() => {
     const kindParam = (searchParams.get('kind') as ProductKind | 'all' | null) || 'all';
     const catParam = searchParams.get('category') || searchParams.get('type') || 'all';
@@ -126,7 +156,8 @@ export const CatalogPage: React.FC = () => {
     const isAnalogs = searchParams.get('filter') === 'analogs';
     const isHits = searchParams.get('filter') === 'hits';
     const isNew = searchParams.get('filter') === 'new';
-    const sortParam = (searchParams.get('sort') as any) || (isNew ? 'new' : 'popular');
+    const sortParam = (searchParams.get('sort') as SortOption | null) || (isNew ? 'new' : 'popular');
+    const pageParam = parsePageParam(searchParams);
 
     const brandsParam = searchParams.get('brands') || searchParams.get('brand');
     const parsedBrands = brandsParam ? brandsParam.split(',').map(s => s.trim()).filter(Boolean) : [];
@@ -135,7 +166,10 @@ export const CatalogPage: React.FC = () => {
     const parsedNotes = notesParam ? notesParam.split(',').map(s => s.trim()).filter(Boolean) : [];
 
     const maxPriceParam = searchParams.get('maxPrice');
-    const parsedPrice = maxPriceParam ? Number(maxPriceParam) : priceMax;
+    const parsedPrice =
+      maxPriceParam && Number(maxPriceParam) > 0
+        ? Math.min(Number(maxPriceParam), priceMax)
+        : priceMax;
 
     setSelectedKind(prev => (prev !== kindParam ? kindParam : prev));
     setSelectedCategory(prev => (prev !== catParam ? catParam : prev));
@@ -144,6 +178,7 @@ export const CatalogPage: React.FC = () => {
     setOnlyAnalogs(prev => (prev !== isAnalogs ? isAnalogs : prev));
     setOnlyHits(prev => (prev !== isHits ? isHits : prev));
     setSortBy(prev => (prev !== sortParam ? sortParam : prev));
+    setPage(prev => (prev !== pageParam ? pageParam : prev));
     setSelectedBrands(prev => {
       const prevStr = prev.slice().sort().join(',');
       const nextStr = parsedBrands.slice().sort().join(',');
@@ -154,9 +189,8 @@ export const CatalogPage: React.FC = () => {
       const nextStr = parsedNotes.slice().sort().join(',');
       return prevStr !== nextStr ? parsedNotes : prev;
     });
-    if (maxPriceParam && Number(maxPriceParam) > 0) {
-      setPriceRange(prev => (prev !== parsedPrice ? parsedPrice : prev));
-    }
+    setPriceRange(prev => (prev !== parsedPrice ? parsedPrice : prev));
+    setDebouncedPriceRange(prev => (prev !== parsedPrice ? parsedPrice : prev));
   }, [searchParams, priceMax]);
 
   // Sync state to URL without clobbering other active parameters
@@ -169,9 +203,10 @@ export const CatalogPage: React.FC = () => {
     onlyAnalogs?: boolean;
     onlyHits?: boolean;
     priceRange?: number;
-    sortBy?: string;
+    sortBy?: SortOption;
     catalogSearch?: string;
-  }) => {
+    page?: number;
+  }, opts?: { replace?: boolean }) => {
     const nextKind = updates.kind !== undefined ? updates.kind : selectedKind;
     const nextCat = updates.category !== undefined ? updates.category : selectedCategory;
     const nextBrands = updates.brands !== undefined ? updates.brands : selectedBrands;
@@ -182,6 +217,7 @@ export const CatalogPage: React.FC = () => {
     const nextPrice = updates.priceRange !== undefined ? updates.priceRange : priceRange;
     const nextSort = updates.sortBy !== undefined ? updates.sortBy : sortBy;
     const nextSearch = updates.catalogSearch !== undefined ? updates.catalogSearch : catalogSearch;
+    const nextPage = updates.page !== undefined ? updates.page : page;
 
     const sp = new URLSearchParams();
     if (nextSearch.trim()) sp.set('q', nextSearch.trim());
@@ -195,9 +231,22 @@ export const CatalogPage: React.FC = () => {
     else if (nextSort === 'new') sp.set('filter', 'new');
     if (nextPrice < priceMax) sp.set('maxPrice', String(nextPrice));
     if (nextSort && nextSort !== 'popular' && nextSort !== 'new') sp.set('sort', nextSort);
+    if (nextPage > 1) sp.set('page', String(nextPage));
 
-    setSearchParams(sp, { replace: true });
-  }, [selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, priceRange, priceMax, sortBy, catalogSearch, setSearchParams]);
+    setSearchParams(sp, { replace: opts?.replace ?? true });
+  }, [selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, priceRange, priceMax, sortBy, catalogSearch, page, setSearchParams]);
+
+  // Debounce user-initiated price slider changes only
+  useEffect(() => {
+    if (!userChangedPriceRef.current) return;
+    const t = setTimeout(() => {
+      userChangedPriceRef.current = false;
+      setDebouncedPriceRange(priceRange);
+      setPage(1);
+      syncToUrl({ priceRange, page: 1 });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [priceRange, syncToUrl]);
 
   const loadBrands = useCallback(() => {
     fetchBrands({
@@ -213,13 +262,11 @@ export const CatalogPage: React.FC = () => {
     loadBrands();
   }, [loadBrands]);
 
-  useEffect(() => {
-    setPage(1);
-  }, [selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, debouncedPriceRange, catalogSearch, sortBy]);
+  const effectiveMaxPrice = debouncedPriceRange < priceMax ? debouncedPriceRange : undefined;
 
   useEffect(() => {
     let cancelled = false;
-    if (initialLoading) {
+    if (!hasLoadedOnceRef.current) {
       setLoading(true);
     } else {
       setIsUpdating(true);
@@ -235,7 +282,7 @@ export const CatalogPage: React.FC = () => {
       category: hasSearch ? undefined : (selectedCategory !== 'all' ? selectedCategory : undefined),
       brands: selectedBrands.length ? selectedBrands : undefined,
       notes: selectedNotes.length ? selectedNotes : undefined,
-      maxPrice: debouncedPriceRange < priceMax ? debouncedPriceRange : undefined,
+      maxPrice: effectiveMaxPrice,
       sort: sortBy,
       isSale: onlySale,
       isAnalog: onlyAnalogs,
@@ -251,8 +298,8 @@ export const CatalogPage: React.FC = () => {
       })
       .finally(() => {
         if (!cancelled) {
+          hasLoadedOnceRef.current = true;
           setLoading(false);
-          setInitialLoading(false);
           setIsUpdating(false);
         }
       });
@@ -260,14 +307,35 @@ export const CatalogPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [page, selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, debouncedPriceRange, catalogSearch, sortBy, priceMax, initialLoading]);
+  }, [page, selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, effectiveMaxPrice, catalogSearch, sortBy]);
+
+  // Restore saved catalog scroll position after target page products finish loading
+  useEffect(() => {
+    if (loading || isUpdating || pendingScrollYRef.current === null) return;
+    const targetY = pendingScrollYRef.current;
+    pendingScrollYRef.current = null;
+    clearLastCatalogScroll();
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: 'smooth' });
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [loading, isUpdating, products]);
 
   const toggleBrand = (brand: string) => {
     const next = selectedBrands.includes(brand)
       ? selectedBrands.filter(b => b !== brand)
       : [...selectedBrands, brand];
     setSelectedBrands(next);
-    syncToUrl({ brands: next });
+    setPage(1);
+    syncToUrl({ brands: next, page: 1 });
   };
 
   const toggleNote = (note: string) => {
@@ -275,42 +343,57 @@ export const CatalogPage: React.FC = () => {
       ? selectedNotes.filter(n => n !== note)
       : [...selectedNotes, note];
     setSelectedNotes(next);
-    syncToUrl({ notes: next });
+    setPage(1);
+    syncToUrl({ notes: next, page: 1 });
   };
 
   const handleSelectKind = (k: ProductKind | 'all') => {
     setSelectedKind(k);
     setSelectedCategory('all');
-    syncToUrl({ kind: k, category: 'all' });
+    setPage(1);
+    syncToUrl({ kind: k, category: 'all', page: 1 });
   };
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat);
-    syncToUrl({ category: cat });
+    setPage(1);
+    syncToUrl({ category: cat, page: 1 });
   };
 
   const handleToggleOnlySale = (checked: boolean) => {
     setOnlySale(checked);
-    syncToUrl({ onlySale: checked });
+    setPage(1);
+    syncToUrl({ onlySale: checked, page: 1 });
   };
 
   const handleToggleOnlyAnalogs = (checked: boolean) => {
     setOnlyAnalogs(checked);
     if (checked) setOnlyHits(false);
-    syncToUrl({ onlyAnalogs: checked, onlyHits: false });
+    setPage(1);
+    syncToUrl({ onlyAnalogs: checked, onlyHits: false, page: 1 });
   };
 
-  const handleSortChange = (newSort: typeof sortBy) => {
+  const handleSortChange = (newSort: SortOption) => {
     setSortBy(newSort);
-    syncToUrl({ sortBy: newSort });
+    setPage(1);
+    syncToUrl({ sortBy: newSort, page: 1 });
   };
 
   const handleCatalogSearchChange = (val: string) => {
     setCatalogSearch(val);
-    syncToUrl({ catalogSearch: val });
+    setPage(1);
+    syncToUrl({ catalogSearch: val, page: 1 });
+  };
+
+  const handlePriceRangeChange = (val: number) => {
+    userChangedPriceRef.current = true;
+    setPriceRange(val);
   };
 
   const resetFilters = () => {
+    userChangedPriceRef.current = false;
+    pendingScrollYRef.current = null;
+    clearLastCatalogScroll();
     setSelectedKind('all');
     setSelectedCategory('all');
     setSelectedBrands([]);
@@ -327,6 +410,21 @@ export const CatalogPage: React.FC = () => {
   };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const paginationItems = useMemo(
+    () => buildPaginationItems(page, totalPages),
+    [page, totalPages]
+  );
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    if (clamped === page) return;
+    pendingScrollYRef.current = null;
+    clearLastCatalogScroll();
+    setPage(clamped);
+    syncToUrl({ page: clamped }, { replace: false });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [page, totalPages, syncToUrl]);
 
   const activeFiltersCount =
     (selectedKind !== 'all' ? 1 : 0) +
@@ -472,7 +570,7 @@ export const CatalogPage: React.FC = () => {
           max={priceMax}
           step={500}
           value={Math.min(priceRange, priceMax)}
-          onChange={e => setPriceRange(Number(e.target.value))}
+          onChange={e => handlePriceRangeChange(Number(e.target.value))}
           className="w-full accent-black h-1.5 bg-zinc-200 rounded-full cursor-pointer"
         />
       </div>
@@ -487,7 +585,8 @@ export const CatalogPage: React.FC = () => {
             <button
               onClick={() => {
                 setSelectedNotes([]);
-                syncToUrl({ notes: [] });
+                setPage(1);
+                syncToUrl({ notes: [], page: 1 });
               }}
               className="text-[10px] text-zinc-400 hover:text-black uppercase tracking-wider font-light"
             >
@@ -538,7 +637,8 @@ export const CatalogPage: React.FC = () => {
             <button
               onClick={() => {
                 setSelectedBrands([]);
-                syncToUrl({ brands: [] });
+                setPage(1);
+                syncToUrl({ brands: [], page: 1 });
               }}
               className="text-[10px] text-zinc-400 hover:text-black uppercase tracking-wider font-light"
             >
@@ -725,29 +825,71 @@ export const CatalogPage: React.FC = () => {
                 ))}
               </div>
 
-              {/* Minimal Pagination */}
+              {/* Responsive Pagination with 5 Next Pages */}
               {totalPages > 1 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-10 border-t border-zinc-200/70 mt-8">
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => setPage(p => Math.max(1, p - 1))}
-                    className="w-9 h-9 rounded-full border border-zinc-200 hover:border-black flex items-center justify-center disabled:opacity-25 transition-colors cursor-pointer"
-                    aria-label="Предыдущая страница"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <span className="text-xs font-light text-zinc-600 px-3 tabular-nums">
+                <nav
+                  aria-label="Навигация по страницам"
+                  className="flex flex-col items-center gap-3 pt-8 border-t border-zinc-200/70 mt-8"
+                >
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-full">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => handlePageChange(page - 1)}
+                      className="min-w-[36px] h-9 px-2.5 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:border-black hover:text-black flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none active:scale-[0.98] transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+                      aria-label="Предыдущая страница"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    {paginationItems.map(item => {
+                      if (typeof item !== 'number') {
+                        return (
+                          <span
+                            key={item}
+                            aria-hidden="true"
+                            className="min-w-[20px] sm:min-w-[24px] h-9 flex items-center justify-center text-xs text-zinc-400 select-none"
+                          >
+                            ...
+                          </span>
+                        );
+                      }
+
+                      const isCurrent = item === page;
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          aria-label={`Страница ${item}`}
+                          aria-current={isCurrent ? 'page' : undefined}
+                          disabled={isCurrent}
+                          onClick={() => handlePageChange(item)}
+                          className={`min-w-[36px] h-9 px-2.5 sm:px-3 rounded-full text-xs sm:text-sm tabular-nums flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black ${
+                            isCurrent
+                              ? 'bg-black text-white border border-black font-medium cursor-default'
+                              : 'bg-white text-zinc-700 border border-zinc-200 hover:border-black hover:text-black font-normal active:scale-[0.98] cursor-pointer'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled={page >= totalPages}
+                      onClick={() => handlePageChange(page + 1)}
+                      className="min-w-[36px] h-9 px-2.5 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:border-black hover:text-black flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none active:scale-[0.98] transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+                      aria-label="Следующая страница"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <span className="text-xs font-light text-zinc-400 tabular-nums">
                     Страница {page} из {totalPages}
                   </span>
-                  <button
-                    disabled={page >= totalPages}
-                    onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                    className="w-9 h-9 rounded-full border border-zinc-200 hover:border-black flex items-center justify-center disabled:opacity-25 transition-colors cursor-pointer"
-                    aria-label="Следующая страница"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
+                </nav>
               )}
             </div>
           )}

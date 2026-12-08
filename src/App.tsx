@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, useNavigationType, Navigate } from 'react-router-dom';
 import { ShopProvider } from './context/ShopContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -9,6 +9,7 @@ import { BackToTopButton } from './components/BackToTopButton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CookieBanner } from './components/CookieBanner';
 import { PageLoader } from './components/PageLoader';
+import { LAST_CATALOG_SCROLL_KEY } from './utils/catalogNavigation';
 
 const AboutPage = React.lazy(() => import('./pages/StaticPages').then(m => ({ default: m.AboutPage })));
 const DeliveryPage = React.lazy(() => import('./pages/StaticPages').then(m => ({ default: m.DeliveryPage })));
@@ -40,25 +41,37 @@ const LoyaltyPage = React.lazy(() => import('./pages/LoyaltyPage').then(m => ({ 
 const CollectionsPage = React.lazy(() => import('./pages/CollectionsPage').then(m => ({ default: m.CollectionsPage })));
 const ReturnsPage = React.lazy(() => import('./pages/ReturnsPage').then(m => ({ default: m.ReturnsPage })));
 
-// Scroll to top on route change (with smart back-navigation preservation)
 function ScrollToTop() {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
   const navType = useNavigationType();
+  const prevPathnameRef = useRef(pathname);
 
   useEffect(() => {
+    const prevPathname = prevPathnameRef.current;
+    prevPathnameRef.current = pathname;
+
     try {
       if (window.location.hash && window.location.hash.startsWith('#/')) {
         const cleanPath = window.location.hash.replace(/^#/, '') || '/';
         window.history.replaceState(null, '', cleanPath);
       }
 
-      // If user navigated back (POP) or returning with a saved catalog scroll position, keep scroll position intact
-      if (navType === 'POP' || sessionStorage.getItem('maison_catalog_scrollY')) {
+      if (pathname === '/catalog' && prevPathname === '/catalog') {
+        return;
+      }
+
+      const routeState = state as { restoreCatalogScroll?: boolean } | null;
+      const shouldPreserveCatalogScroll =
+        pathname === '/catalog' &&
+        (navType === 'POP' || Boolean(routeState?.restoreCatalogScroll)) &&
+        Boolean(sessionStorage.getItem(LAST_CATALOG_SCROLL_KEY));
+
+      if (navType === 'POP' || shouldPreserveCatalogScroll) {
         return;
       }
       window.scrollTo(0, 0);
     } catch {}
-  }, [pathname, search, navType]);
+  }, [pathname, search, state, navType]);
 
   return null;
 }

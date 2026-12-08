@@ -6,12 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
+const DB_PATH = process.env.MAISON_DB_PATH || path.join(DATA_DIR, 'maison.db');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+if (!fs.existsSync(path.dirname(DB_PATH))) {
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
 }
-
-const DB_PATH = path.join(DATA_DIR, 'maison.db');
 
 // Инициализация базы данных SQLite с включенным WAL-режимом для высокой скорости и защиты от сбоев
 export const sqlite = new DatabaseSync(DB_PATH);

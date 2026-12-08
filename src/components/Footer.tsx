@@ -96,7 +96,7 @@ export const Footer: React.FC = () => {
           </div>
 
           {/* Catalog links */}
-          <div className="space-y-3">
+          <div className="space-y-3 min-w-0">
             <div className="font-normal text-zinc-900 tracking-[0.12em] uppercase text-[11px]">Каталог</div>
             <ul className="space-y-2 text-zinc-500 text-delicate">
               <li><Link to="/catalog" className="hover:text-black transition-colors">Все ароматы</Link></li>
@@ -109,7 +109,7 @@ export const Footer: React.FC = () => {
           </div>
 
           {/* Service & Guides */}
-          <div className="space-y-3">
+          <div className="space-y-3 min-w-0">
             <div className="font-normal text-zinc-900 tracking-[0.12em] uppercase text-[11px]">Сервис</div>
             <ul className="space-y-2 text-zinc-500 text-delicate">
               <li><Link to="/why-cheaper" className="hover:text-black transition-colors">Почему у нас честные цены</Link></li>
@@ -123,7 +123,7 @@ export const Footer: React.FC = () => {
           </div>
 
           {/* Contacts */}
-          <div className="space-y-3">
+          <div className="space-y-3 min-w-0">
             <div className="font-normal text-zinc-900 tracking-[0.12em] uppercase text-[11px]">Контакты & Реквизиты</div>
             <div className="space-y-2.5 text-zinc-500 text-delicate">
               <div className="flex items-center gap-2">
@@ -131,9 +131,9 @@ export const Footer: React.FC = () => {
                 <a href="tel:+79122879486" className="hover:text-black font-normal text-zinc-900">8 (912) 287-94-86</a>
               </div>
               <div className="text-[11px] text-zinc-400">Telegram / WhatsApp: @nikisss2</div>
-              <div className="flex items-center gap-2 pt-1">
-                <Mail className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                <a href="mailto:maison.arome.orders@gmail.com" className="hover:text-black">maison.arome.orders@gmail.com</a>
+              <div className="flex items-start gap-2 pt-1 min-w-0">
+                <Mail className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />
+                <a href="mailto:maison.arome.orders@gmail.com" className="hover:text-black break-all min-w-0">maison.arome.orders@gmail.com</a>
               </div>
               <div className="text-[11px] text-zinc-400 pt-1">
                 Москва · Доставка СДЭК и Яндекс по всей РФ
