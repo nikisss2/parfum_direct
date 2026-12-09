@@ -147,6 +147,25 @@ sqlite.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_promocodes_code ON promocodes(code);
   CREATE INDEX IF NOT EXISTS idx_promocodes_active ON promocodes(is_active);
+
+  CREATE TABLE IF NOT EXISTS gift_certificates (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    amount INTEGER NOT NULL,
+    recipient_name TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    used_order_number TEXT DEFAULT NULL,
+    used_at TEXT DEFAULT NULL,
+    expires_at TEXT DEFAULT NULL,
+    created_by TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_gift_certificates_code ON gift_certificates(code);
+  CREATE INDEX IF NOT EXISTS idx_gift_certificates_active ON gift_certificates(is_active);
 `);
 
 try {
@@ -700,6 +719,7 @@ export function createOrderInDb(data: {
   bonusUsed?: number;
   bonusPointsUsed?: number;
   promoCode?: string | null;
+  isAdminOrder?: boolean;
   deliveryMethod?: string;
   deliveryPrice?: number;
   deliveryCost?: number;
@@ -741,11 +761,22 @@ export function createOrderInDb(data: {
     telegram: rawTelegram && rawTelegram !== '@' ? rawTelegram : undefined,
   };
 
-  const totalAmount = Math.round(Number(data.totalAmount ?? data.total ?? 0));
-  const discount = Math.round(Number(data.discount ?? 0));
-  const bonusUsed = Math.max(0, Math.round(Number(data.bonusUsed ?? data.bonusPointsUsed ?? 0)));
+  const items = Array.isArray(data.items) ? data.items : [];
+  const itemsSubtotal = items.reduce((sum, it) => {
+    const price = Math.max(0, Math.round(Number(it?.price) || 0));
+    const qty = Math.max(1, Math.round(Number(it?.quantity) || 1));
+    return sum + price * qty;
+  }, 0);
+
+  const clientDiscount = Math.max(0, Math.round(Number(data.discount ?? 0)));
+  const requestedBonus = Math.max(0, Math.round(Number(data.bonusUsed ?? data.bonusPointsUsed ?? 0)));
   const deliveryPrice = Math.max(0, Math.round(Number(data.deliveryPrice ?? data.deliveryCost ?? 0)));
   const deliveryMethod = (data.deliveryMethod || data.delivery?.method || 'СДЭК Доставка').trim();
+  const cleanPromoCode = data.promoCode ? data.promoCode.trim().toUpperCase() : null;
+
+  let finalDiscount = clientDiscount;
+  let finalBonusUsed = requestedBonus;
+  let finalTotalAmount = Math.round(Number(data.totalAmount ?? data.total ?? 0));
 
   const stmt = sqlite.prepare(`
     INSERT INTO orders (
@@ -756,34 +787,95 @@ export function createOrderInDb(data: {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  stmt.run(
-    id,
-    orderNumber,
-    data.userId || null,
-    sanitizedRecipient.fullName || 'Покупатель',
-    sanitizedRecipient.phone || '',
-    sanitizedRecipient.email || null,
-    totalAmount,
-    discount,
-    bonusUsed,
-    deliveryMethod,
-    deliveryPrice,
-    data.paymentMethod || 'СБП',
-    confirmationChannel,
-    data.isPaid ? 1 : 0,
-    data.isPaid ? now : null,
-    status,
-    statusLabel,
-    null,
-    JSON.stringify(data.items || []),
-    JSON.stringify(sanitizedRecipient),
-    data.promoCode ? data.promoCode.trim().toUpperCase() : null,
-    now,
-    now
-  );
+  sqlite.exec('BEGIN IMMEDIATE');
+  try {
+    let promoDiscount = 0;
 
-  if (data.promoCode) {
-    incrementPromocodeUsage(data.promoCode);
+    if (cleanPromoCode) {
+      const validation = validateAndCalculatePromocode(cleanPromoCode, itemsSubtotal);
+      if (!validation.valid || !validation.promocode) {
+        throw new Error(validation.error || 'Недействительный промокод или сертификат');
+      }
+
+      promoDiscount = validation.promocode.discount;
+
+      if (validation.promocode.isCertificate) {
+        const updateInfo = sqlite
+          .prepare(
+            `UPDATE gift_certificates
+             SET used_count = used_count + 1, used_order_number = ?, used_at = ?
+             WHERE code = ? COLLATE NOCASE AND is_active = 1 AND used_count < max_uses`
+          )
+          .run(orderNumber, now, cleanPromoCode);
+        if (updateInfo.changes !== 1) {
+          throw new Error('Этот сертификат уже был использован');
+        }
+      } else {
+        const updateInfo = sqlite
+          .prepare(
+            `UPDATE promocodes
+             SET used_count = used_count + 1, updated_at = ?
+             WHERE code = ? COLLATE NOCASE AND is_active = 1
+               AND (usage_limit IS NULL OR usage_limit <= 0 OR used_count < usage_limit)`
+          )
+          .run(now, cleanPromoCode);
+        if (updateInfo.changes !== 1) {
+          throw new Error('Лимит использований промокода исчерпан');
+        }
+      }
+    }
+
+    if (!data.isAdminOrder && itemsSubtotal > 0) {
+      let verifiedBonus = 0;
+      if (data.userId) {
+        const bonusRow = sqlite
+          .prepare('SELECT balance FROM bonus_cards WHERE user_id = ?')
+          .get(data.userId) as { balance: number } | undefined;
+        const availableBalance = Math.max(0, Number(bonusRow?.balance ?? 0));
+        const impliedBonus =
+          requestedBonus > 0 ? requestedBonus : Math.max(0, clientDiscount - promoDiscount);
+        verifiedBonus = Math.min(availableBalance, impliedBonus, Math.max(0, itemsSubtotal - promoDiscount));
+      }
+      finalBonusUsed = requestedBonus > 0 ? Math.min(requestedBonus, verifiedBonus) : verifiedBonus;
+      finalDiscount = Math.min(itemsSubtotal, promoDiscount + verifiedBonus);
+      finalTotalAmount = Math.max(0, itemsSubtotal - finalDiscount + deliveryPrice);
+    } else if (cleanPromoCode && itemsSubtotal > 0) {
+      finalDiscount = Math.max(promoDiscount, Math.min(itemsSubtotal, clientDiscount));
+      finalTotalAmount = Math.max(0, itemsSubtotal - finalDiscount + deliveryPrice);
+    }
+
+    stmt.run(
+      id,
+      orderNumber,
+      data.userId || null,
+      sanitizedRecipient.fullName || 'Покупатель',
+      sanitizedRecipient.phone || '',
+      sanitizedRecipient.email || null,
+      finalTotalAmount,
+      finalDiscount,
+      finalBonusUsed,
+      deliveryMethod,
+      deliveryPrice,
+      data.paymentMethod || 'СБП',
+      confirmationChannel,
+      data.isPaid ? 1 : 0,
+      data.isPaid ? now : null,
+      status,
+      statusLabel,
+      null,
+      JSON.stringify(items),
+      JSON.stringify(sanitizedRecipient),
+      cleanPromoCode,
+      now,
+      now
+    );
+
+    sqlite.exec('COMMIT');
+  } catch (err) {
+    try {
+      sqlite.exec('ROLLBACK');
+    } catch {}
+    throw err;
   }
 
   return formatOrderRow(
@@ -1970,6 +2062,10 @@ export function createPromocode(data: {
   if (existing) {
     throw new Error(`Промокод "${cleanCode}" уже существует`);
   }
+  const existingCert = sqlite.prepare('SELECT id FROM gift_certificates WHERE code = ? COLLATE NOCASE').get(cleanCode);
+  if (existingCert) {
+    throw new Error(`Код "${cleanCode}" уже используется подарочным сертификатом`);
+  }
 
   const type = data.type === 'percent' ? 'percent' : 'fixed';
   const value = Math.round(Math.abs(Number(data.value) || 0));
@@ -2044,6 +2140,8 @@ export function updatePromocode(
     if (clean !== current.code) {
       const existing = sqlite.prepare('SELECT id FROM promocodes WHERE code = ? COLLATE NOCASE AND id != ?').get(clean, id);
       if (existing) throw new Error(`Промокод "${clean}" уже существует`);
+      const existingCert = sqlite.prepare('SELECT id FROM gift_certificates WHERE code = ? COLLATE NOCASE').get(clean);
+      if (existingCert) throw new Error(`Код "${clean}" уже используется подарочным сертификатом`);
       code = clean;
     }
   }
@@ -2103,6 +2201,204 @@ export function deletePromocode(id: string): boolean {
   return info.changes > 0;
 }
 
+export interface DbGiftCertificate {
+  id: string;
+  code: string;
+  amount: number;
+  recipient_name: string;
+  note: string;
+  is_active: number;
+  max_uses: number;
+  used_count: number;
+  used_order_number: string | null;
+  used_at: string | null;
+  expires_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export type GiftCertificateStatus = 'active' | 'used' | 'expired' | 'revoked';
+
+export interface ClientGiftCertificate {
+  id: string;
+  code: string;
+  amount: number;
+  recipientName: string;
+  note: string;
+  isActive: boolean;
+  maxUses: number;
+  usedCount: number;
+  usedOrderNumber: string | null;
+  usedAt: string | null;
+  expiresAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  status: GiftCertificateStatus;
+}
+
+const CERT_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+function generateUniqueCertificateCode(): string {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let part1 = '';
+    let part2 = '';
+    for (let i = 0; i < 4; i++) {
+      part1 += CERT_CODE_ALPHABET[crypto.randomInt(CERT_CODE_ALPHABET.length)];
+      part2 += CERT_CODE_ALPHABET[crypto.randomInt(CERT_CODE_ALPHABET.length)];
+    }
+    const candidate = `MA-${part1}-${part2}`;
+    const inCerts = sqlite.prepare('SELECT id FROM gift_certificates WHERE code = ? COLLATE NOCASE').get(candidate);
+    const inPromos = sqlite.prepare('SELECT id FROM promocodes WHERE code = ? COLLATE NOCASE').get(candidate);
+    if (!inCerts && !inPromos) return candidate;
+  }
+  throw new Error('Не удалось сгенерировать уникальный ключ сертификата');
+}
+
+export function formatGiftCertificateRow(row: DbGiftCertificate): ClientGiftCertificate {
+  const usedCount = Number(row.used_count || 0);
+  const maxUses = Math.max(1, Number(row.max_uses || 1));
+  const isActive = Boolean(row.is_active);
+  const isExpired = Boolean(row.expires_at && new Date(row.expires_at) < new Date());
+
+  let status: GiftCertificateStatus = 'active';
+  if (usedCount >= maxUses) status = 'used';
+  else if (!isActive) status = 'revoked';
+  else if (isExpired) status = 'expired';
+
+  return {
+    id: row.id,
+    code: row.code.toUpperCase(),
+    amount: Number(row.amount),
+    recipientName: row.recipient_name || '',
+    note: row.note || '',
+    isActive,
+    maxUses,
+    usedCount,
+    usedOrderNumber: row.used_order_number || null,
+    usedAt: row.used_at || null,
+    expiresAt: row.expires_at || null,
+    createdBy: row.created_by || null,
+    createdAt: row.created_at,
+    status,
+  };
+}
+
+export function getAllGiftCertificates(): ClientGiftCertificate[] {
+  const rows = sqlite
+    .prepare('SELECT * FROM gift_certificates ORDER BY created_at DESC')
+    .all() as unknown as DbGiftCertificate[];
+  return rows.map(formatGiftCertificateRow);
+}
+
+export function getGiftCertificateById(id: string): ClientGiftCertificate | null {
+  const row = sqlite
+    .prepare('SELECT * FROM gift_certificates WHERE id = ?')
+    .get(id) as unknown as DbGiftCertificate | undefined;
+  return row ? formatGiftCertificateRow(row) : null;
+}
+
+export function getGiftCertificateByCode(code: string): ClientGiftCertificate | null {
+  const clean = (code || '').trim();
+  if (!clean) return null;
+  const row = sqlite
+    .prepare('SELECT * FROM gift_certificates WHERE code = ? COLLATE NOCASE')
+    .get(clean) as unknown as DbGiftCertificate | undefined;
+  return row ? formatGiftCertificateRow(row) : null;
+}
+
+export function createGiftCertificate(data: {
+  amount: number;
+  recipientName?: string;
+  note?: string;
+  expiresAt?: string | null;
+  customCode?: string | null;
+  maxUses?: number;
+  createdBy?: string | null;
+}): ClientGiftCertificate {
+  const numAmount = Number(data.amount);
+  if (!Number.isFinite(numAmount) || !Number.isInteger(numAmount) || numAmount < 100) {
+    throw new Error('Номинал сертификата должен быть целым числом не менее 100 ₽');
+  }
+  if (numAmount > 10_000_000) {
+    throw new Error('Номинал сертификата превышает допустимый лимит');
+  }
+
+  let code: string;
+  if (data.customCode && data.customCode.trim()) {
+    const clean = data.customCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(clean)) {
+      throw new Error('Ключ сертификата может содержать только латинские буквы, цифры, дефис и подчёркивание (от 3 до 40 символов)');
+    }
+    const existingCert = sqlite.prepare('SELECT id FROM gift_certificates WHERE code = ? COLLATE NOCASE').get(clean);
+    if (existingCert) {
+      throw new Error(`Сертификат с ключом "${clean}" уже существует`);
+    }
+    const existingPromo = sqlite.prepare('SELECT id FROM promocodes WHERE code = ? COLLATE NOCASE').get(clean);
+    if (existingPromo) {
+      throw new Error(`Ключ "${clean}" уже занят существующим промокодом`);
+    }
+    code = clean;
+  } else {
+    code = generateUniqueCertificateCode();
+  }
+
+  let expiresAt: string | null = null;
+  if (data.expiresAt && String(data.expiresAt).trim()) {
+    const d = new Date(String(data.expiresAt).trim());
+    if (Number.isNaN(d.getTime())) {
+      throw new Error('Некорректная дата окончания срока действия сертификата');
+    }
+    expiresAt = d.toISOString();
+  }
+
+  const maxUses =
+    data.maxUses !== undefined && data.maxUses !== null
+      ? Math.max(1, Math.round(Number(data.maxUses)))
+      : 1;
+  if (!Number.isFinite(maxUses) || maxUses < 1) {
+    throw new Error('Количество использований должно быть не менее 1');
+  }
+
+  const id = `cert_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const now = new Date().toISOString();
+  const recipientName = typeof data.recipientName === 'string' ? data.recipientName.trim().slice(0, 200) : '';
+  const note = typeof data.note === 'string' ? data.note.trim().slice(0, 500) : '';
+  const createdBy = typeof data.createdBy === 'string' && data.createdBy.trim() ? data.createdBy.trim().slice(0, 200) : null;
+
+  sqlite
+    .prepare(
+      `INSERT INTO gift_certificates (
+        id, code, amount, recipient_name, note, is_active,
+        max_uses, used_count, used_order_number, used_at, expires_at, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, 0, NULL, NULL, ?, ?, ?)`
+    )
+    .run(id, code, numAmount, recipientName, note, maxUses, expiresAt, createdBy, now);
+
+  const created = getGiftCertificateById(id);
+  if (!created) throw new Error('Не удалось создать сертификат');
+  return created;
+}
+
+export function toggleGiftCertificate(id: string, isActive?: boolean): ClientGiftCertificate {
+  const current = getGiftCertificateById(id);
+  if (!current) {
+    throw new Error('Сертификат не найден');
+  }
+  const nextActive = isActive !== undefined ? (isActive ? 1 : 0) : current.isActive ? 0 : 1;
+  sqlite.prepare('UPDATE gift_certificates SET is_active = ? WHERE id = ?').run(nextActive, id);
+  return getGiftCertificateById(id)!;
+}
+
+export function deleteGiftCertificate(id: string): boolean {
+  const current = getGiftCertificateById(id);
+  if (!current) return false;
+  if (current.usedCount > 0) {
+    throw new Error('Нельзя удалить уже использованный сертификат — вы можете деактивировать его');
+  }
+  const info = sqlite.prepare('DELETE FROM gift_certificates WHERE id = ? AND used_count = 0').run(id);
+  return info.changes > 0;
+}
+
 export function validateAndCalculatePromocode(
   code: string,
   cartTotal: number
@@ -2115,14 +2411,17 @@ export function validateAndCalculatePromocode(
     type: 'fixed' | 'percent';
     value: number;
     discount: number;
+    discountAmount: number;
     finalTotal: number;
     minOrderAmount: number;
     description: string | null;
+    isCertificate: boolean;
+    label: string;
   };
 } {
   const cleanCode = (code || '').trim().toUpperCase();
   if (!cleanCode) {
-    return { valid: false, error: 'Введите промокод' };
+    return { valid: false, error: 'Введите промокод или код сертификата' };
   }
 
   const numTotal = Number(cartTotal);
@@ -2130,59 +2429,108 @@ export function validateAndCalculatePromocode(
     return { valid: false, error: 'Некорректная сумма корзины' };
   }
 
-  const row = sqlite.prepare('SELECT * FROM promocodes WHERE code = ? COLLATE NOCASE').get(cleanCode) as unknown as DbPromocode | undefined;
-  if (!row) {
-    return { valid: false, error: 'Промокод не найден' };
-  }
+  const row = sqlite
+    .prepare('SELECT * FROM promocodes WHERE code = ? COLLATE NOCASE')
+    .get(cleanCode) as unknown as DbPromocode | undefined;
 
-  if (!row.is_active) {
-    return { valid: false, error: 'Промокод деактивирован' };
-  }
+  if (row) {
+    if (!row.is_active) {
+      return { valid: false, error: 'Промокод деактивирован' };
+    }
 
-  const now = new Date();
-  if (row.starts_at && new Date(row.starts_at) > now) {
-    return { valid: false, error: 'Промокод еще не активен' };
-  }
+    const now = new Date();
+    if (row.starts_at && new Date(row.starts_at) > now) {
+      return { valid: false, error: 'Промокод еще не активен' };
+    }
 
-  if (row.expires_at && new Date(row.expires_at) < now) {
-    return { valid: false, error: 'Срок действия промокода истёк' };
-  }
+    if (row.expires_at && new Date(row.expires_at) < now) {
+      return { valid: false, error: 'Срок действия промокода истёк' };
+    }
 
-  if (row.usage_limit !== null && row.usage_limit > 0 && row.used_count >= row.usage_limit) {
-    return { valid: false, error: 'Лимит использований промокода исчерпан' };
-  }
+    if (row.usage_limit !== null && row.usage_limit > 0 && row.used_count >= row.usage_limit) {
+      return { valid: false, error: 'Лимит использований промокода исчерпан' };
+    }
 
-  if (row.min_order_amount > 0 && numTotal < row.min_order_amount) {
+    if (row.min_order_amount > 0 && numTotal < row.min_order_amount) {
+      return {
+        valid: false,
+        error: `Минимальная сумма заказа для применения: ${row.min_order_amount.toLocaleString('ru-RU')} ₽ (в корзине ${Math.round(numTotal).toLocaleString('ru-RU')} ₽)`,
+      };
+    }
+
+    let rawDiscount = 0;
+    if (row.type === 'percent') {
+      rawDiscount = Math.round(numTotal * (row.value / 100));
+      if (row.max_discount_amount && rawDiscount > row.max_discount_amount) {
+        rawDiscount = row.max_discount_amount;
+      }
+    } else {
+      rawDiscount = row.value;
+    }
+
+    const discount = Math.max(0, Math.min(rawDiscount, Math.round(numTotal)));
+    const finalTotal = Math.max(0, Math.round(numTotal) - discount);
+    const label = row.description || `Промокод ${row.code.toUpperCase()}`;
+
     return {
-      valid: false,
-      error: `Минимальная сумма заказа для применения: ${row.min_order_amount.toLocaleString('ru-RU')} ₽ (в корзине ${Math.round(numTotal).toLocaleString('ru-RU')} ₽)`,
+      valid: true,
+      promocode: {
+        id: row.id,
+        code: row.code.toUpperCase(),
+        type: (row.type === 'percent' ? 'percent' : 'fixed') as 'fixed' | 'percent',
+        value: row.value,
+        discount,
+        discountAmount: discount,
+        finalTotal,
+        minOrderAmount: row.min_order_amount,
+        description: row.description,
+        isCertificate: false,
+        label,
+      },
     };
   }
 
-  let rawDiscount = 0;
-  if (row.type === 'percent') {
-    rawDiscount = Math.round(numTotal * (row.value / 100));
-    if (row.max_discount_amount && rawDiscount > row.max_discount_amount) {
-      rawDiscount = row.max_discount_amount;
-    }
-  } else {
-    rawDiscount = row.value;
+  // Fallback: check gift_certificates table (case-insensitive)
+  const cert = sqlite
+    .prepare('SELECT * FROM gift_certificates WHERE code = ? COLLATE NOCASE')
+    .get(cleanCode) as unknown as DbGiftCertificate | undefined;
+
+  if (!cert) {
+    return { valid: false, error: 'Промокод или сертификат не найден' };
   }
 
-  const discount = Math.max(0, Math.min(rawDiscount, numTotal));
-  const finalTotal = Math.max(0, numTotal - discount);
+  if (cert.used_count >= cert.max_uses) {
+    return { valid: false, error: 'Этот сертификат уже был использован' };
+  }
+
+  if (!cert.is_active) {
+    return { valid: false, error: 'Этот сертификат деактивирован' };
+  }
+
+  if (cert.expires_at && new Date(cert.expires_at) < new Date()) {
+    return { valid: false, error: 'Срок действия сертификата истёк' };
+  }
+
+  const roundedTotal = Math.round(numTotal);
+  const discount = Math.max(0, Math.min(cert.amount, roundedTotal));
+  const finalTotal = Math.max(0, roundedTotal - discount);
+  const label = `Подарочный сертификат на ${cert.amount.toLocaleString('ru-RU')} ₽`;
+  const description = cert.note ? `${label} — ${cert.note}` : label;
 
   return {
     valid: true,
     promocode: {
-      id: row.id,
-      code: row.code.toUpperCase(),
-      type: (row.type === 'percent' ? 'percent' : 'fixed') as 'fixed' | 'percent',
-      value: row.value,
+      id: cert.id,
+      code: cert.code.toUpperCase(),
+      type: 'fixed',
+      value: cert.amount,
       discount,
+      discountAmount: discount,
       finalTotal,
-      minOrderAmount: row.min_order_amount,
-      description: row.description,
+      minOrderAmount: 0,
+      description,
+      isCertificate: true,
+      label,
     },
   };
 }

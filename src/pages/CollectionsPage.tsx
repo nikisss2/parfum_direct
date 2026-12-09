@@ -1,281 +1,457 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { fetchProducts, listItemToPerfume } from '../api/catalog';
-import { ProductCard } from '../components/ProductCard';
-import { Perfume } from '../types';
-import { SEO } from '../components/SEO';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Sparkles,
+  fetchCollections,
+  fetchCollectionProducts,
+  listItemToPerfume,
+  type CollectionSummary,
+} from '../api/catalog';
+import { ProductCard } from '../components/ProductCard';
+import { SEO } from '../components/SEO';
+import { Perfume } from '../types';
+import { buildPaginationItems, parsePageParam } from '../utils/catalogNavigation';
+import {
+  Snowflake,
   Briefcase,
   Flame,
   Wind,
   Coffee,
   Sun,
   Cake,
+  Sparkles,
   ArrowRight,
-  ShieldCheck,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   SlidersHorizontal,
-  ChevronRight
+  RotateCcw,
 } from 'lucide-react';
 
-interface CollectionDef {
-  id: string;
-  title: string;
-  shortTitle: string;
-  badge: string;
-  icon: React.ComponentType<{ className?: string }>;
-  description: string;
-  notesPill: string[];
-  queries: string[];
+const PAGE_SIZE = 24;
+const DEFAULT_COLLECTION_SLUG = 'winter';
+
+const SLUG_ALIASES: Record<string, string> = {
+  'winter-hits': 'winter',
+  winter_hits: 'winter',
+  hits: 'sillage',
+};
+
+const COLLECTION_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  winter: Snowflake,
+  evening: Flame,
+  gourmand: Cake,
+  cozy: Coffee,
+  sillage: Wind,
+  office: Briefcase,
+  summer: Sun,
+};
+
+function normalizeCollectionSlug(raw: string | null): string {
+  if (!raw) return DEFAULT_COLLECTION_SLUG;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return DEFAULT_COLLECTION_SLUG;
+  return SLUG_ALIASES[cleaned] ?? cleaned;
 }
 
-const COLLECTIONS: CollectionDef[] = [
-  {
-    id: 'office',
-    title: 'В офис и на учёбу',
-    shortTitle: 'В офис / учёбу',
-    badge: 'Свежесть · Чистота',
-    icon: Briefcase,
-    description:
-      'Элегантные, политкорректные и чистые ароматы с деликатным шлейфом. Они звучат благородно и сдержанно, не раздражают коллег и однокурсников в закрытых аудиториях и кабинетах. Нотки белой рубашки, минеральной свежести, нежных цитрусов и мягкой замши.',
-    notesPill: ['Бергамот', 'Амброксан', 'Альдегиды', 'Белая замша', 'Морская соль', 'Зеленый чай'],
-    queries: ['Aventus', 'Lacoste Pour Femme', 'Molecule 02', 'Blanche', 'Versace Pour Homme', 'Wood Sage', 'Cedrat Boise', 'Coach Blue'],
-  },
-  {
-    id: 'evening',
-    title: 'На вечер и свидание',
-    shortTitle: 'На вечер',
-    badge: 'Соблазн · Глубина',
-    icon: Flame,
-    description:
-      'Глубокие, притягательные и согревающие композиции для романтических вечеров, свиданий и светских выходов. Манящие ноты коньяка, ликёрной черешни, бурбонской ванили, корицы и тягучей амбры, которые раскрываются чувственно и интимно.',
-    notesPill: ['Коньяк', 'Ликерная вишня', 'Бурбонская ваниль', 'Корица', 'Амбра', 'Бобы тонка'],
-    queries: ['Angels Share', 'Lost Cherry', 'Khamrah Qahwa', 'Liquid Brun', 'Grand Soir', 'Crystal Noir', 'Side Effect'],
-  },
-  {
-    id: 'sillage',
-    title: 'Шлейфовые комплиментарные хиты',
-    shortTitle: 'Шлейфовые хиты',
-    badge: 'Шлейф · Комплименты',
-    icon: Wind,
-    description:
-      'Легендарные нишевые шедевры с максимальной диффузией и невероятной стойкостью, за которыми оборачиваются на улицах и постоянно спрашивают название. Магнетический шлейф, заполняющий пространство вокруг вас.',
-    notesPill: ['Минералы', 'Акигалавуд', 'Шафран', 'Серая амбра', 'Личи', 'Турецкая роза'],
-    queries: ['Ganymede', 'Baccarat Rouge 540', 'Bal d Afrique', 'Delina', 'Fleur Narcotique', 'Instant Crush'],
-  },
-  {
-    id: 'cozy',
-    title: 'Уютный кашемир и согревающие пряности',
-    shortTitle: 'Уютный кашемир',
-    badge: 'Тепло · Пряности',
-    icon: Coffee,
-    description:
-      'Согревающие осенне-зимние ароматы для прохладных дней, шерстяных свитеров и теплых шарфов. Уютные полутона дорогого табачного листа, жареных каштанов, дыма, кардамона, пачули и сливочного сандала.',
-    notesPill: ['Табачный лист', 'Каштан', 'Кардамон', 'Сандал', 'Ладан', 'Черный перец'],
-    queries: ['Tobacco Vanille', 'By the Fireplace', 'Asad', 'Amber Empire', 'Bottled Elixir', 'Santal 33'],
-  },
-  {
-    id: 'summer',
-    title: 'Летняя свежесть и цитрусовый бриз',
-    shortTitle: 'Летняя свежесть',
-    badge: 'Цитрусы · Акватика',
-    icon: Sun,
-    description:
-      'Освежающие цитрусовые фреши, средиземноморский морской бриз, морозная мята и терпкий зеленый чай. Дарят прохладу в жару, отлично подходят для спорта, путешествий и повседневного ношения летом.',
-    notesPill: ['Морской бриз', 'Мята', 'Красный апельсин', 'Грейпфрут', 'Карамбола', 'Белый кедр'],
-    queries: ['Versace Eros', 'Eau Fraiche', 'Light Blue', 'Silver Mountain', 'Coach', 'Afternoon Swim'],
-  },
-  {
-    id: 'gourmand',
-    title: 'Гурманский рай и десертные ноты',
-    shortTitle: 'Гурманские десерты',
-    badge: 'Шоколад · Ваниль',
-    icon: Cake,
-    description:
-      'Сладкие кондитерские искушения для истинных ценителей сладкого: ноты горячего шоколада, карамельного пралине, запеченного печенья, клубничного зефира и густой мадагаскарской ванили.',
-    notesPill: ['Горячий шоколад', 'Карамель', 'Зефир маршмеллоу', 'Пралине', 'Кофе', 'Миндаль'],
-    queries: ['Chocolate Greedy', 'Lira', 'Yara', 'Vanilla Cake', 'Love Dont Be Shy', 'The Scent'],
-  },
-];
+function formatAromaCount(count: number): string {
+  const mod100 = Math.abs(count) % 100;
+  const mod10 = mod100 % 10;
+  let word = 'ароматов';
+  if (mod100 < 11 || mod100 > 19) {
+    if (mod10 === 1) word = 'аромат';
+    else if (mod10 >= 2 && mod10 <= 4) word = 'аромата';
+  }
+  return `${count.toLocaleString('ru-RU')} ${word}`;
+}
 
 export const CollectionsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<string>('office');
-  const [productsByCollection, setProductsByCollection] = useState<Record<string, Perfume[]>>({});
-  const [loading, setLoading] = useState<boolean>(true);
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const currentDef = COLLECTIONS.find(c => c.id === activeTab) || COLLECTIONS[0];
+  const rawSlugParam = searchParams.get('collection') || searchParams.get('tab');
+  const activeSlug = normalizeCollectionSlug(rawSlugParam);
+  const page = parsePageParam(searchParams);
+
+  const [collections, setCollections] = useState<CollectionSummary[]>([]);
+  const [collectionsLoading, setCollectionsLoading] = useState(true);
+  const [activeCollection, setActiveCollection] = useState<CollectionSummary | null>(null);
+  const [products, setProducts] = useState<Perfume[]>([]);
+  const [total, setTotal] = useState(0);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    // Load products for the active collection if not loaded yet
-    if (productsByCollection[activeTab]) {
-      return;
-    }
-
-    setLoading(true);
-    const targetQueries = currentDef.queries;
-
-    Promise.all(
-      targetQueries.map(q =>
-        fetchProducts({ q, limit: 2, sort: 'popular' })
-          .then(r => r.items.map(listItemToPerfume))
-          .catch(() => [] as Perfume[])
-      )
-    )
-      .then(results => {
-        // Flatten, deduplicate by ID, and filter out placeheld images
-        const map = new Map<string, Perfume>();
-        for (const list of results) {
-          for (const item of list) {
-            if (!map.has(item.id)) {
-              map.set(item.id, item);
-            }
-          }
+    let cancelled = false;
+    setCollectionsLoading(true);
+    fetchCollections()
+      .then(res => {
+        if (!cancelled && res.ok && Array.isArray(res.collections)) {
+          setCollections(res.collections);
         }
-        const flat = Array.from(map.values()).slice(0, 12);
-        setProductsByCollection(prev => ({ ...prev, [activeTab]: flat }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setCollectionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadTick]);
+
+  const resolvedSlug = useMemo(() => {
+    if (collections.length === 0) return activeSlug;
+    const match = collections.find(c => c.slug === activeSlug || c.id === activeSlug);
+    return match ? match.slug : collections[0].slug;
+  }, [collections, activeSlug]);
+
+  useEffect(() => {
+    if (collectionsLoading || collections.length === 0) return;
+    const currentRaw = searchParams.get('collection');
+    const hasLegacyTab = Boolean(searchParams.get('tab'));
+    if (currentRaw !== resolvedSlug || hasLegacyTab) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      next.set('collection', resolvedSlug);
+      if (page <= 1) next.delete('page');
+      setSearchParams(next, { replace: true });
+    }
+  }, [collectionsLoading, collections.length, resolvedSlug, searchParams, page, setSearchParams]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const hasExisting = products.length > 0;
+    if (hasExisting) {
+      setIsUpdating(true);
+    } else {
+      setProductsLoading(true);
+    }
+    setError(null);
+
+    fetchCollectionProducts(resolvedSlug, { page, limit: PAGE_SIZE })
+      .then(res => {
+        if (cancelled) return;
+        setActiveCollection(res.collection);
+        setProducts(res.items.map(listItemToPerfume));
+        setTotal(res.total);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setError(
+          err instanceof Error
+            ? `Не удалось загрузить подборку: ${err.message}`
+            : 'Не удалось загрузить ароматы подборки. Проверьте подключение и попробуйте снова.'
+        );
       })
       .finally(() => {
-        setLoading(false);
+        if (!cancelled) {
+          setProductsLoading(false);
+          setIsUpdating(false);
+        }
       });
-  }, [activeTab]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedSlug, page, reloadTick]);
+
+  const currentSummary = useMemo(() => {
+    return (
+      collections.find(c => c.slug === resolvedSlug) ||
+      activeCollection ||
+      collections[0] ||
+      null
+    );
+  }, [collections, resolvedSlug, activeCollection]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const paginationItems = useMemo(
+    () => buildPaginationItems(page, totalPages),
+    [page, totalPages]
+  );
+
+  const handleSelectCollection = useCallback(
+    (slug: string) => {
+      if (slug === resolvedSlug && page === 1) return;
+      const next = new URLSearchParams();
+      next.set('collection', slug);
+      setSearchParams(next, { replace: false });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [resolvedSlug, page, setSearchParams]
+  );
+
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.max(1, Math.min(totalPages, nextPage));
+      if (clamped === page) return;
+      const next = new URLSearchParams();
+      next.set('collection', resolvedSlug);
+      if (clamped > 1) next.set('page', String(clamped));
+      setSearchParams(next, { replace: false });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [totalPages, page, resolvedSlug, setSearchParams]
+  );
+
+  const ActiveIcon = COLLECTION_ICONS[resolvedSlug] || Sparkles;
+  const pageTitle = currentSummary
+    ? `${currentSummary.title} | Подборки Maison Arôme`
+    : 'Подборки парфюмерии | Maison Arôme';
+  const pageDescription =
+    currentSummary?.description ||
+    'Тематические подборки оригинальной парфюмерии Maison Arôme по сезону, шлейфу и нотам.';
 
   return (
     <div className="min-h-screen bg-white pb-20">
       <SEO
-        title="Особенные подборки парфюмерии — Maison Arôme"
-        description="Тематические подборки ароматов от экспертов Maison Arôme: в офис и на учёбу, на вечер и свидание, шлейфовые хиты, уютный кашемир, летняя акватика и гурманский рай."
-        canonical="https://maison-arome.ru/collections"
+        title={pageTitle}
+        description={pageDescription}
+        canonical={`https://maison-arome.ru/collections?collection=${encodeURIComponent(resolvedSlug)}`}
       />
 
-      {/* Hero Header */}
-      <section className="border-b border-zinc-100 py-12 sm:py-16 bg-gradient-to-b from-zinc-50/60 to-white">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 text-center space-y-3">
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-tight leading-tight">
-            Особенные подборки ароматов
+      <section className="border-b border-zinc-100 py-10 sm:py-14 bg-zinc-50/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 text-center space-y-3">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light text-zinc-950 tracking-[-0.03em] leading-tight">
+            Подборки ароматов
           </h1>
-
-          <p className="text-xs sm:text-sm md:text-base text-zinc-500 max-w-2xl mx-auto leading-relaxed font-light text-delicate">
-            Мы изучили парфюмерные композиции и сгруппировали их по поводам, шлейфу и характеру звучания — от политкорректных ароматов для офиса до манящих вечерних шедевров.
+          <p className="text-sm sm:text-base text-zinc-600 max-w-2xl mx-auto leading-relaxed font-light text-delicate">
+            Сезонные и тематические коллекции оригинальной парфюмерии: выбирайте аромат по характеру, нотам и поводу.
           </p>
         </div>
       </section>
 
-      {/* Main Content Area */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 sm:pt-12 space-y-8 sm:space-y-10">
-        {/* Collection Pill Tabs (Quiet Luxury, rounded-full) */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-          {COLLECTIONS.map(col => {
-            const Icon = col.icon;
-            const isActive = col.id === activeTab;
-            return (
-              <button
-                key={col.id}
-                type="button"
-                onClick={() => setActiveTab(col.id)}
-                className={`px-4 sm:px-5 py-2.5 rounded-full text-xs sm:text-sm font-medium tracking-wide flex items-center gap-2 shrink-0 transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-black text-white shadow-md'
-                    : 'bg-zinc-100/80 hover:bg-zinc-200/80 text-zinc-700 hover:text-black border border-zinc-200/60'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-amber-300' : 'text-zinc-500'}`} />
-                <span>{col.title}</span>
-              </button>
-            );
-          })}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 space-y-8">
+        <div
+          role="tablist"
+          aria-label="Тематические подборки"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+        >
+          {collectionsLoading && collections.length === 0
+            ? Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-10 w-36 rounded-full bg-zinc-100 animate-pulse shrink-0"
+                />
+              ))
+            : collections.map(col => {
+                const Icon = COLLECTION_ICONS[col.slug] || Sparkles;
+                const isActive = col.slug === resolvedSlug;
+                return (
+                  <button
+                    key={col.slug}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleSelectCollection(col.slug)}
+                    className={`px-4 py-2.5 rounded-full text-sm font-medium flex items-center gap-2 shrink-0 transition-colors duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black ${
+                      isActive
+                        ? 'bg-black text-white shadow-xs'
+                        : 'bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800 border border-zinc-200/70'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-amber-300' : 'text-zinc-500'}`} />
+                    <span>{col.shortTitle || col.title}</span>
+                    <span
+                      className={`text-xs tabular-nums ${
+                        isActive ? 'text-zinc-300' : 'text-zinc-500'
+                      }`}
+                    >
+                      {col.count.toLocaleString('ru-RU')}
+                    </span>
+                  </button>
+                );
+              })}
         </div>
 
-        {/* Active Collection Description Card */}
-        <div className="p-6 sm:p-8 rounded-[28px] bg-zinc-50/80 border border-zinc-200/80 shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-200/60">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-black text-white flex items-center justify-center shadow-xs shrink-0">
-                <currentDef.icon className="w-5 h-5 text-amber-300" />
-              </div>
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6B32]">
-                  {currentDef.badge}
-                </span>
-                <h2 className="text-xl sm:text-2xl font-light text-zinc-950">
-                  {currentDef.title}
+        {currentSummary && (
+          <div className="p-6 sm:p-8 rounded-[28px] bg-zinc-50 border border-zinc-200/80 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-zinc-200/70">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">
+                  <ActiveIcon className="w-4 h-4 text-zinc-900 shrink-0" />
+                  <span className="font-medium text-[#5A6B32]">{currentSummary.badge}</span>
+                  <span className="text-zinc-300">·</span>
+                  <span className="tabular-nums font-medium text-zinc-700">
+                    {formatAromaCount(total || currentSummary.count)}
+                  </span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-light text-zinc-950 tracking-[-0.02em]">
+                  {currentSummary.title}
                 </h2>
               </div>
+
+              <Link
+                to={`/catalog?collection=${encodeURIComponent(resolvedSlug)}`}
+                className="pill-btn-black py-2.5 px-5 text-xs inline-flex items-center gap-2 self-start md:self-center shrink-0 active:scale-[0.98]"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Открыть с фильтрами в каталоге</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
 
-            <Link
-              to="/catalog"
-              className="pill-btn-outline py-2 px-5 text-xs inline-flex items-center gap-1.5 self-start sm:self-center"
-            >
-              <span>Все ароматы в каталоге</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <p className="text-sm sm:text-base text-zinc-600 leading-relaxed font-light max-w-4xl">
+              {currentSummary.description}
+            </p>
+
+            {currentSummary.notesPill.length > 0 && (
+              <div className="pt-1 flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-medium text-zinc-500">Ключевые ноты:</span>
+                {currentSummary.notesPill.map(note => (
+                  <Link
+                    key={note}
+                    to={`/catalog?collection=${encodeURIComponent(resolvedSlug)}&notes=${encodeURIComponent(note)}`}
+                    className="px-3 py-1 rounded-full bg-white border border-zinc-200 hover:border-black text-xs text-zinc-800 transition-colors"
+                  >
+                    {note}
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
+        )}
 
-          <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed font-light text-delicate max-w-4xl">
-            {currentDef.description}
-          </p>
-
-          {/* Key Characteristic Notes Chips */}
-          <div className="pt-1 flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wider">
-              Ключевые ноты подборки:
-            </span>
-            {currentDef.notesPill.map((note, idx) => (
-              <span
-                key={idx}
-                className="px-3 py-1 rounded-full bg-white border border-zinc-200 text-[11px] text-zinc-800 font-light shadow-2xs"
-              >
-                {note}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Product Grid */}
         <div>
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-zinc-100">
-            <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-              Позиции в подборке ({productsByCollection[activeTab]?.length || 0})
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-zinc-100">
+            <span className="text-sm font-medium text-zinc-800 tabular-nums">
+              {total > 0 ? `Показано из ${formatAromaCount(total)}` : 'Подборка ароматов'}
             </span>
             <span className="text-xs text-zinc-500 font-light">
-              100% оригиналы · Отливанты от 1 мл и целые флаконы
+              Оригинальные флаконы и распивы от 1 мл
             </span>
           </div>
 
-          {loading && !productsByCollection[activeTab]?.length ? (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6 py-6">
+          {error ? (
+            <div className="py-12 px-6 rounded-[24px] bg-rose-50 border border-rose-200 text-center space-y-4">
+              <div className="space-y-1">
+                <h3 className="text-base font-medium text-rose-950">Ошибка загрузки подборки</h3>
+                <p className="text-sm text-rose-700 max-w-md mx-auto">{error}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReloadTick(t => t + 1)}
+                className="pill-btn-black py-2.5 px-5 text-xs inline-flex items-center gap-2 cursor-pointer active:scale-[0.98]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Повторить загрузку</span>
+              </button>
+            </div>
+          ) : productsLoading && products.length === 0 ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6 py-4">
               {Array.from({ length: 8 }).map((_, i) => (
-                <div key={i} className="bg-white p-2 sm:p-3 relative flex flex-col justify-between animate-pulse select-none">
+                <div key={i} className="bg-white p-2 sm:p-3 flex flex-col justify-between select-none">
                   <div>
                     <div className="flex items-center justify-between gap-1.5 mb-1 min-h-[26px]">
-                      <div className="h-5 w-12 bg-zinc-100 rounded-full" />
-                      <div className="h-5 w-5 bg-zinc-100 rounded-full" />
+                      <div className="h-5 w-12 bg-zinc-100 rounded-md" />
+                      <div className="h-5 w-5 bg-zinc-100 rounded-md" />
                     </div>
-                    <div className="relative aspect-square bg-[#F7F7F8] rounded-[24px] flex items-center justify-center p-4">
-                      <div className="w-1/3 h-3/5 bg-zinc-200/60 rounded-full" />
+                    <div className="aspect-square bg-[#F7F7F8] rounded-[24px] flex items-center justify-center p-4">
+                      <div className="w-1/3 h-3/5 bg-zinc-200/60 rounded-xl" />
                     </div>
-                    <div className="flex gap-1.5 mt-2">
-                      <div className="h-6 w-11 bg-zinc-100 rounded-full" />
-                      <div className="h-6 w-11 bg-zinc-100 rounded-full" />
-                    </div>
-                    <div className="mt-2 space-y-1">
-                      <div className="h-3 w-1/3 bg-zinc-200/80 rounded-full" />
-                      <div className="h-4 w-3/4 bg-zinc-100 rounded-full" />
+                    <div className="mt-2 space-y-1.5">
+                      <div className="h-3 w-1/3 bg-zinc-200/80 rounded-md" />
+                      <div className="h-4 w-3/4 bg-zinc-100 rounded-md" />
                     </div>
                   </div>
                   <div className="mt-3 pt-2 space-y-2">
-                    <div className="h-5 w-1/3 bg-zinc-200/80 rounded-full" />
-                    <div className="w-full h-8 sm:h-9 bg-zinc-100 rounded-full" />
+                    <div className="h-5 w-1/3 bg-zinc-200/80 rounded-md" />
+                    <div className="w-full h-9 bg-zinc-100 rounded-xl" />
                   </div>
                 </div>
               ))}
             </div>
+          ) : products.length === 0 ? (
+            <div className="py-16 px-6 rounded-[28px] bg-zinc-50 border border-zinc-200/80 text-center space-y-3">
+              <h3 className="text-lg font-medium text-zinc-900">В этой подборке пока нет позиций</h3>
+              <p className="text-sm text-zinc-600 max-w-md mx-auto">
+                Попробуйте выбрать другую подборку или перейти в полный каталог ароматов.
+              </p>
+              <Link
+                to="/catalog"
+                className="pill-btn-black py-2.5 px-6 text-xs inline-flex items-center gap-2"
+              >
+                <span>Открыть каталог</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           ) : (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
-              {(productsByCollection[activeTab] || []).map(perf => (
-                <ProductCard key={perf.id} perfume={perf} />
-              ))}
+            <div className={`relative transition-opacity duration-200 ${isUpdating ? 'opacity-60' : 'opacity-100'}`}>
+              {isUpdating && (
+                <div className="absolute -top-3 left-0 right-0 h-0.5 bg-zinc-900 z-10" />
+              )}
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
+                {products.map(perf => (
+                  <ProductCard key={perf.id} perfume={perf} />
+                ))}
+              </div>
+
+              {totalPages > 1 && (
+                <nav
+                  aria-label="Навигация по страницам подборки"
+                  className="flex flex-col items-center gap-3 pt-8 border-t border-zinc-200/70 mt-8"
+                >
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-full">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => handlePageChange(page - 1)}
+                      className="min-w-[36px] h-9 px-2.5 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:border-black hover:text-black flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none active:scale-[0.98] transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+                      aria-label="Предыдущая страница"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    {paginationItems.map(item => {
+                      if (typeof item !== 'number') {
+                        return (
+                          <span
+                            key={item}
+                            aria-hidden="true"
+                            className="min-w-[20px] sm:min-w-[24px] h-9 flex items-center justify-center text-xs text-zinc-400 select-none"
+                          >
+                            ...
+                          </span>
+                        );
+                      }
+
+                      const isCurrent = item === page;
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          aria-label={`Страница ${item}`}
+                          aria-current={isCurrent ? 'page' : undefined}
+                          disabled={isCurrent}
+                          onClick={() => handlePageChange(item)}
+                          className={`min-w-[36px] h-9 px-2.5 sm:px-3 rounded-full text-xs sm:text-sm tabular-nums flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black ${
+                            isCurrent
+                              ? 'bg-black text-white border border-black font-medium cursor-default'
+                              : 'bg-white text-zinc-700 border border-zinc-200 hover:border-black hover:text-black font-normal active:scale-[0.98] cursor-pointer'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled={page >= totalPages}
+                      onClick={() => handlePageChange(page + 1)}
+                      className="min-w-[36px] h-9 px-2.5 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:border-black hover:text-black flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none active:scale-[0.98] transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+                      aria-label="Следующая страница"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <span className="text-xs font-light text-zinc-500 tabular-nums">
+                    Страница {page} из {totalPages}
+                  </span>
+                </nav>
+              )}
             </div>
           )}
         </div>

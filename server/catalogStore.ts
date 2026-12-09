@@ -5,6 +5,15 @@ import { resolveProductImage } from './imageResolver.js';
 import { resolveNotesForProduct } from './notesData.js';
 import { applyMarkupToProduct } from './pricing.js';
 import { enrichPerfumeMetadata, computeNoteSimilarity } from './descriptionsAndAnalogs.js';
+import {
+  clearCollectionsCache,
+  getAllCollectionsSummary,
+  getCollectionDefinition,
+  getCollectionProducts,
+  normalizeCollectionSlug,
+  type CollectionMeta,
+  type CollectionSummary,
+} from './collections.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -721,6 +730,7 @@ const recommendationsCache = new Map<
 export function reloadCatalog() {
   cache = null;
   recommendationsCache.clear();
+  clearCollectionsCache();
   return getCatalog();
 }
 
@@ -799,6 +809,7 @@ export type ProductQuery = {
   page?: number;
   limit?: number;
   q?: string;
+  collection?: string;
   kind?: ProductKind | 'all';
   category?: string;
   gender?: Gender | 'all';
@@ -821,6 +832,16 @@ export function queryProducts(query: ProductQuery) {
   const brands = query.brands?.filter(Boolean) ?? [];
 
   let list = products;
+  let activeCollection: CollectionMeta | null = null;
+
+  if (query.collection && query.collection.trim()) {
+    const colSlug = normalizeCollectionSlug(query.collection);
+    if (!colSlug) {
+      return { items: [], total: 0, page, limit, meta, collection: null };
+    }
+    activeCollection = getCollectionDefinition(colSlug);
+    list = getCollectionProducts(colSlug, products);
+  }
 
   // Search query `q` searches across the whole catalog of the store, not constrained to kind/category
   if (!q) {
@@ -1081,25 +1102,54 @@ function getQueryTokenVariants(token: string): string[] {
 
   const sorted = [...list];
   const sort = query.sort ?? 'popular';
-  sorted.sort((a, b) => {
-    if (sort === 'popular') {
-      const aRank = a._hitPriority ?? 0;
-      const bRank = b._hitPriority ?? 0;
-      if (aRank !== bRank) return bRank - aRank;
-      return b.reviewsCount * b.rating - a.reviewsCount * a.rating;
-    }
-    if (sort === 'rating') return b.rating - a.rating;
-    if (sort === 'new') return (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0);
-    if (sort === 'price_asc') return a.minPrice - b.minPrice;
-    if (sort === 'price_desc') return b.minPrice - a.minPrice;
-    return 0;
-  });
+  if (!(activeCollection && sort === 'popular')) {
+    sorted.sort((a, b) => {
+      if (sort === 'popular') {
+        const aRank = a._hitPriority ?? 0;
+        const bRank = b._hitPriority ?? 0;
+        if (aRank !== bRank) return bRank - aRank;
+        return b.reviewsCount * b.rating - a.reviewsCount * a.rating;
+      }
+      if (sort === 'rating') return b.rating - a.rating;
+      if (sort === 'new') return (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0);
+      if (sort === 'price_asc') return a.minPrice - b.minPrice;
+      if (sort === 'price_desc') return b.minPrice - a.minPrice;
+      return 0;
+    });
+  }
 
   const total = sorted.length;
   const start = (page - 1) * limit;
   const items = sorted.slice(start, start + limit).map(toListItem);
 
-  return { items, total, page, limit, meta };
+  return {
+    items,
+    total,
+    page,
+    limit,
+    meta,
+    ...(activeCollection ? { collection: activeCollection } : {}),
+  };
+}
+
+export function getCollectionsSummary(): CollectionSummary[] {
+  return getAllCollectionsSummary(getCatalog().products);
+}
+
+export function queryCollection(rawSlug: string, query: Omit<ProductQuery, 'collection'> = {}) {
+  const colSlug = normalizeCollectionSlug(rawSlug);
+  if (!colSlug) return null;
+  const collection = getCollectionDefinition(colSlug);
+  if (!collection) return null;
+  const result = queryProducts({ ...query, collection: colSlug });
+  return {
+    collection,
+    items: result.items,
+    total: result.total,
+    page: result.page,
+    limit: result.limit,
+    meta: result.meta,
+  };
 }
 
 export function toListItem(p: CatalogProduct) {

@@ -45,12 +45,53 @@ export interface ProductsResponse {
   meta: CatalogMeta;
 }
 
+export interface CollectionSummary {
+  slug: string;
+  id: string;
+  title: string;
+  shortTitle: string;
+  badge: string;
+  description: string;
+  notesPill: string[];
+  count: number;
+  withPhotoCount: number;
+  previewImages: string[];
+}
+
+export interface CollectionProductsResponse {
+  ok: boolean;
+  collection: CollectionSummary;
+  items: CatalogListItem[];
+  total: number;
+  page: number;
+  limit: number;
+  meta: CatalogMeta;
+}
+
+export interface GiftCertificate {
+  id: string;
+  code: string;
+  amount: number;
+  recipientName: string;
+  note: string;
+  isActive: boolean;
+  maxUses: number;
+  usedCount: number;
+  usedOrderNumber: string | null;
+  usedAt: string | null;
+  expiresAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  status: 'active' | 'used' | 'expired' | 'revoked';
+}
+
 export type ProductsQuery = {
   page?: number;
   limit?: number;
   q?: string;
   kind?: ProductKind | 'all';
   category?: string;
+  collection?: string;
   gender?: Gender | 'all';
   brands?: string[];
   notes?: string[];
@@ -69,6 +110,7 @@ function buildQuery(params: ProductsQuery): string {
   if (params.q) sp.set('q', params.q);
   if (params.kind && params.kind !== 'all') sp.set('kind', params.kind);
   if (params.category && params.category !== 'all') sp.set('category', params.category);
+  if (params.collection) sp.set('collection', params.collection);
   if (params.gender && params.gender !== 'all') sp.set('gender', params.gender);
   if (params.brands?.length) sp.set('brands', params.brands.join(','));
   if (params.notes?.length) sp.set('notes', params.notes.join(','));
@@ -125,6 +167,17 @@ export function listItemToPerfume(item: CatalogListItem): Perfume {
 export function fetchProducts(query: ProductsQuery) {
   const qs = buildQuery(query);
   return apiFetch<ProductsResponse>(`/api/products?${qs}`);
+}
+
+export function fetchCollections() {
+  return apiFetch<{ ok: boolean; collections: CollectionSummary[] }>('/api/collections');
+}
+
+export function fetchCollectionProducts(slug: string, params: Omit<ProductsQuery, 'collection'> = {}) {
+  const qs = buildQuery(params);
+  return apiFetch<CollectionProductsResponse>(
+    `/api/collections/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}`
+  );
 }
 
 export function fetchBudgetHits() {
@@ -186,6 +239,25 @@ function resolveAdminToken(token?: string): string {
   if (token && token.trim()) return token.trim();
   const t = safeGetItem('parfum_admin_token') || safeGetItem('maison_auth_token') || '';
   return t;
+}
+
+function buildAdminHeaders(token?: string, includeJson = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJson) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const authToken = safeGetItem('maison_auth_token') || safeGetItem('parfum_auth_token') || '';
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  const adminToken = (token && token.trim()) || safeGetItem('parfum_admin_token') || '';
+  if (adminToken) {
+    headers['x-admin-token'] = adminToken;
+  } else if (!authToken) {
+    const fallback = resolveAdminToken(token);
+    if (fallback) headers['x-admin-token'] = fallback;
+  }
+  return headers;
 }
 
 export function adminSaveProduct(token: string, product: Record<string, unknown>) {
@@ -520,5 +592,51 @@ export function deleteAdminPromocode(token: string, id: string): Promise<{ ok: b
   return apiFetch<{ ok: boolean }>(`/api/admin/promocodes/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'x-admin-token': token },
+  });
+}
+
+export function fetchAdminCertificates(token?: string): Promise<{ ok: boolean; certificates: GiftCertificate[] }> {
+  return apiFetch<{ ok: boolean; certificates: GiftCertificate[] }>('/api/admin/certificates', {
+    headers: buildAdminHeaders(token),
+  });
+}
+
+export function createAdminCertificate(
+  payload: {
+    amount: number;
+    recipientName?: string;
+    note?: string;
+    expiresAt?: string | null;
+    customCode?: string | null;
+  },
+  token?: string
+): Promise<{ ok: boolean; certificate: GiftCertificate }> {
+  return apiFetch<{ ok: boolean; certificate: GiftCertificate }>('/api/admin/certificates', {
+    method: 'POST',
+    headers: buildAdminHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function toggleAdminCertificate(
+  id: string,
+  isActive?: boolean,
+  token?: string
+): Promise<{ ok: boolean; certificate: GiftCertificate }> {
+  const hasBody = typeof isActive === 'boolean';
+  return apiFetch<{ ok: boolean; certificate: GiftCertificate }>(
+    `/api/admin/certificates/${encodeURIComponent(id)}/toggle`,
+    {
+      method: 'PATCH',
+      headers: buildAdminHeaders(token, hasBody),
+      ...(hasBody ? { body: JSON.stringify({ isActive }) } : {}),
+    }
+  );
+}
+
+export function deleteAdminCertificate(id: string, token?: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/admin/certificates/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: buildAdminHeaders(token),
   });
 }

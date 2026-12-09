@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useShop } from '../context/ShopContext';
 import { fetchProducts, listItemToPerfume } from '../api/catalog';
@@ -32,11 +32,23 @@ export const Header: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const headerRef = useRef<HTMLElement>(null);
+  const [headerBottom, setHeaderBottom] = useState<number>(132);
+
   // Navigation drawer state ('catalog' | 'brands' | null)
   const [navDrawerTab, setNavDrawerTab] = useState<'catalog' | 'brands' | null>(null);
   const [hoveredCategory, setHoveredCategory] = useState<string>('perfume');
   const [brandSearchQuery, setBrandSearchQuery] = useState('');
   const [selectedLetter, setSelectedLetter] = useState<string>('ALL');
+
+  const toggleNavDrawer = (tab: 'catalog' | 'brands' | null) => {
+    const next = tab === null ? null : navDrawerTab === tab ? null : tab;
+    if (next !== null) {
+      setMoreMenuOpen(false);
+      setSearchOpen(false);
+    }
+    setNavDrawerTab(next);
+  };
 
   // "Клиентам" dropdown menu state
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -97,6 +109,33 @@ export const Header: React.FC = () => {
       null
     );
   }, [searchValue]);
+
+  useLayoutEffect(() => {
+    const updateHeaderBottom = () => {
+      if (!headerRef.current) return;
+      const rect = headerRef.current.getBoundingClientRect();
+      setHeaderBottom(Math.max(0, Math.round(rect.bottom * 2) / 2));
+    };
+
+    updateHeaderBottom();
+
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateHeaderBottom) : null;
+    if (observer && headerRef.current) {
+      observer.observe(headerRef.current);
+    }
+
+    window.addEventListener('resize', updateHeaderBottom, { passive: true });
+    if (navDrawerTab) {
+      window.addEventListener('scroll', updateHeaderBottom, { passive: true });
+    }
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateHeaderBottom);
+      window.removeEventListener('scroll', updateHeaderBottom);
+    };
+  }, [navDrawerTab]);
 
   // Close menus on route change or Escape
   useEffect(() => {
@@ -197,16 +236,22 @@ export const Header: React.FC = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-zinc-200/70 shadow-2xs">
+      <header
+        ref={headerRef}
+        className={`sticky top-0 z-[45] border-b border-zinc-200/70 shadow-2xs transition-colors ${
+          navDrawerTab ? 'bg-white' : 'bg-white/95 backdrop-blur-md'
+        }`}
+      >
         {/* Row 1: Logo & Nav Actions */}
         <div className="max-w-7xl mx-auto px-3 min-[380px]:px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-2 min-[380px]:gap-4 relative">
           {/* Left section: Hamburger (Mobile) */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-[36px] min-[380px]:min-w-[40px] sm:min-w-[170px]">
             <button
               type="button"
-              onClick={() => setNavDrawerTab(navDrawerTab ? null : 'catalog')}
+              onClick={() => toggleNavDrawer(navDrawerTab ? null : 'catalog')}
               className="md:hidden p-2 rounded-full text-zinc-800 hover:text-black hover:bg-zinc-100 transition-colors cursor-pointer"
               aria-label="Меню навигации"
+              aria-expanded={Boolean(navDrawerTab)}
             >
               {navDrawerTab ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -216,6 +261,7 @@ export const Header: React.FC = () => {
           <div className="flex-1 min-w-0 flex justify-center items-center">
             <Link
               to="/"
+              onClick={() => setNavDrawerTab(null)}
               className="flex items-center justify-center select-none group py-1 shrink-0"
               aria-label="Maison Arôme — На главную"
             >
@@ -232,7 +278,11 @@ export const Header: React.FC = () => {
             {/* 1. Search Icon Button */}
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => {
+                setNavDrawerTab(null);
+                setMoreMenuOpen(false);
+                setSearchOpen(true);
+              }}
               className="p-2 min-[380px]:p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors cursor-pointer"
               aria-label="Поиск по ароматам"
               title="Поиск"
@@ -243,6 +293,7 @@ export const Header: React.FC = () => {
             {/* 2. Wishlist Button */}
             <Link
               to="/wishlist"
+              onClick={() => setNavDrawerTab(null)}
               className="p-2 min-[380px]:p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors relative"
               aria-label="Избранное"
               title="Избранное"
@@ -258,6 +309,7 @@ export const Header: React.FC = () => {
             {/* 3. Account / Profile Button */}
             <Link
               to="/account"
+              onClick={() => setNavDrawerTab(null)}
               className="p-2 min-[380px]:p-2.5 rounded-full text-zinc-700 hover:text-black hover:bg-zinc-100 transition-colors flex items-center gap-1.5"
               aria-label="Личный кабинет"
               title="Профиль"
@@ -273,6 +325,7 @@ export const Header: React.FC = () => {
             {/* 4. Cart Button - Rounded Pill Accent Button (The Act style) */}
             <Link
               to="/cart"
+              onClick={() => setNavDrawerTab(null)}
               className="pill-btn-black py-2 px-3 min-[380px]:px-4 sm:px-5 rounded-full text-xs font-medium flex items-center gap-2 cursor-pointer shadow-xs ml-0.5 min-[380px]:ml-1"
               aria-label="Корзина"
               title="Корзина"
@@ -299,8 +352,9 @@ export const Header: React.FC = () => {
               {/* 1. КАТАЛОГ */}
               <button
                 type="button"
-                onClick={() => setNavDrawerTab(navDrawerTab === 'catalog' ? null : 'catalog')}
-                className={`transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1 lowercase ${
+                onClick={() => toggleNavDrawer('catalog')}
+                aria-expanded={navDrawerTab === 'catalog'}
+                className={`transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1 lowercase py-1 ${
                   navDrawerTab === 'catalog' ? 'text-black font-bold' : 'text-zinc-800 hover:text-black font-medium'
                 }`}
               >
@@ -311,8 +365,9 @@ export const Header: React.FC = () => {
               {/* 2. БРЕНДЫ */}
               <button
                 type="button"
-                onClick={() => setNavDrawerTab(navDrawerTab === 'brands' ? null : 'brands')}
-                className={`transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1 lowercase ${
+                onClick={() => toggleNavDrawer('brands')}
+                aria-expanded={navDrawerTab === 'brands'}
+                className={`transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1 lowercase py-1 ${
                   navDrawerTab === 'brands' ? 'text-black font-bold' : 'text-zinc-800 hover:text-black font-medium'
                 }`}
               >
@@ -323,7 +378,8 @@ export const Header: React.FC = () => {
               {/* 3. АКЦИИ */}
               <Link
                 to="/catalog?filter=sale"
-                className="text-zinc-800 hover:text-black transition-colors whitespace-nowrap lowercase font-medium"
+                onClick={() => setNavDrawerTab(null)}
+                className="text-zinc-800 hover:text-black transition-colors whitespace-nowrap lowercase font-medium py-1"
               >
                 акции
               </Link>
@@ -331,7 +387,8 @@ export const Header: React.FC = () => {
               {/* 5. РАСПИВЫ */}
               <Link
                 to="/catalog?category=decants"
-                className="text-zinc-800 hover:text-black transition-colors whitespace-nowrap lowercase font-medium"
+                onClick={() => setNavDrawerTab(null)}
+                className="text-zinc-800 hover:text-black transition-colors whitespace-nowrap lowercase font-medium py-1"
               >
                 распивы
               </Link>
@@ -340,8 +397,15 @@ export const Header: React.FC = () => {
               <div ref={moreMenuRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => setMoreMenuOpen(!moreMenuOpen)}
-                  onMouseEnter={() => setMoreMenuOpen(true)}
+                  onClick={() => {
+                    setNavDrawerTab(null);
+                    setMoreMenuOpen(prev => !prev);
+                  }}
+                  onMouseEnter={() => {
+                    setNavDrawerTab(null);
+                    setMoreMenuOpen(true);
+                  }}
+                  aria-expanded={moreMenuOpen}
                   className={`transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1 lowercase font-medium py-1 ${
                     moreMenuOpen ? 'text-black font-bold' : 'text-zinc-800 hover:text-black'
                   }`}
@@ -694,67 +758,76 @@ export const Header: React.FC = () => {
       {/* FULL GOLDEN APPLE (ЗЯ) NAVIGATION MEGA-MENU DRAWER (Screenshot 2 style)   */}
       {/* ========================================================================= */}
       {navDrawerTab && (
-        <div className="fixed inset-0 top-[64px] md:top-[105px] z-50 bg-black/50 backdrop-blur-xs flex flex-col justify-start anim-backdrop">
+        <div
+          onClick={() => setNavDrawerTab(null)}
+          style={{ top: `${headerBottom}px` }}
+          className="fixed inset-x-0 bottom-0 z-[44] bg-black/50 backdrop-blur-xs flex flex-col justify-start anim-backdrop"
+        >
           <div
-            className="w-full bg-white border-b border-zinc-200 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden anim-dropdown-menu"
+            role="dialog"
+            aria-modal="true"
+            aria-label={navDrawerTab === 'catalog' ? 'Меню каталога' : 'Меню брендов'}
+            className="w-full bg-white border-b border-zinc-200 shadow-2xl max-h-full lg:max-h-[min(85vh,100%)] flex flex-col overflow-hidden anim-dropdown-menu"
             onClick={e => e.stopPropagation()}
           >
-            {/* Top Navigation Tabs Header (каталог | бренды | конструктор | акции) */}
-            <div className="border-b border-zinc-200 px-4 sm:px-8 bg-white flex items-center justify-between">
-              <div className="flex items-center gap-6 sm:gap-10">
+            {/* Top Navigation Tabs Header (каталог | бренды | акции) */}
+            <div className="shrink-0 border-b border-zinc-200 bg-white">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between">
+                <div className="flex items-center gap-6 sm:gap-10">
+                  <button
+                    type="button"
+                    onClick={() => setNavDrawerTab('catalog')}
+                    className={`py-3.5 sm:py-4 text-base sm:text-lg tracking-tight lowercase transition-colors select-none relative cursor-pointer ${
+                      navDrawerTab === 'catalog'
+                        ? 'font-bold text-black after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[3px] after:bg-black'
+                        : 'font-normal text-zinc-500 hover:text-black'
+                    }`}
+                  >
+                    каталог
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setNavDrawerTab('brands')}
+                    className={`py-3.5 sm:py-4 text-base sm:text-lg tracking-tight lowercase transition-colors select-none relative cursor-pointer ${
+                      navDrawerTab === 'brands'
+                        ? 'font-bold text-black after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[3px] after:bg-black'
+                        : 'font-normal text-zinc-500 hover:text-black'
+                    }`}
+                  >
+                    бренды
+                  </button>
+
+                  <Link
+                    to="/catalog?filter=sale"
+                    onClick={() => setNavDrawerTab(null)}
+                    className="py-3.5 sm:py-4 text-base sm:text-lg tracking-tight lowercase font-normal text-zinc-500 hover:text-black transition-colors select-none"
+                  >
+                    акции
+                  </Link>
+                </div>
+
+                {/* Close Button */}
                 <button
                   type="button"
-                  onClick={() => setNavDrawerTab('catalog')}
-                  className={`py-3.5 sm:py-4 text-base sm:text-lg tracking-tight lowercase transition-all select-none relative cursor-pointer ${
-                    navDrawerTab === 'catalog'
-                      ? 'font-bold text-black after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[3px] after:bg-black'
-                      : 'font-normal text-zinc-500 hover:text-black'
-                  }`}
-                >
-                  каталог
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setNavDrawerTab('brands')}
-                  className={`py-3.5 sm:py-4 text-base sm:text-lg tracking-tight lowercase transition-all select-none relative cursor-pointer ${
-                    navDrawerTab === 'brands'
-                      ? 'font-bold text-black after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[3px] after:bg-black'
-                      : 'font-normal text-zinc-500 hover:text-black'
-                  }`}
-                >
-                  бренды
-                </button>
-
-                <Link
-                  to="/catalog?filter=sale"
                   onClick={() => setNavDrawerTab(null)}
-                  className="py-3.5 sm:py-4 text-base sm:text-lg tracking-tight lowercase font-normal text-zinc-500 hover:text-black transition-all select-none"
+                  className="p-2 text-zinc-400 hover:text-black transition-colors cursor-pointer"
+                  aria-label="Закрыть меню"
                 >
-                  акции
-                </Link>
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-
-              {/* Close Button */}
-              <button
-                type="button"
-                onClick={() => setNavDrawerTab(null)}
-                className="p-2 text-zinc-400 hover:text-black transition-colors cursor-pointer"
-                aria-label="Закрыть меню"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
             {/* TAB CONTENT 1: КАТАЛОГ (Screenshot 2 vertical list) */}
             {navDrawerTab === 'catalog' && (
-              <div className="flex-1 overflow-y-auto p-4 sm:p-8 max-w-7xl mx-auto w-full grid grid-cols-1 lg:grid-cols-12 gap-8">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-8 max-w-7xl mx-auto w-full grid grid-cols-1 lg:grid-cols-12 gap-8">
                 {/* Left Category List (Clean vertical list in ЗЯ lowercase style) */}
                 <div className="lg:col-span-4 space-y-1 sm:space-y-1.5 border-b lg:border-b-0 lg:border-r border-zinc-100 pb-4 lg:pb-0 lg:pr-8">
                   {[
                     { id: 'sale', label: 'скидки', path: '/catalog?filter=sale', badge: '−10%' },
                     { id: 'new', label: 'новинки', path: '/catalog?filter=new', badge: 'NEW' },
-                    { id: 'hits', label: 'подборки', path: '/collections', badge: 'ТОП' },
+                    { id: 'hits', label: 'подборки', path: '/collections?collection=winter', badge: 'ТОП' },
                     { id: 'perfume', label: 'парфюмерия', path: '/catalog?kind=perfume' },
                     { id: 'decant', label: 'распивы (3, 5, 10, 15 мл)', path: '/catalog?type=decant', badge: 'ХИТ' },
                     { id: 'skincare', label: 'уход за кожей', path: '/catalog?kind=skincare' },
@@ -793,7 +866,81 @@ export const Header: React.FC = () => {
 
                 {/* Right Category Details & Subcategories */}
                 <div className="lg:col-span-8 flex flex-col justify-between">
-                  {hoveredCategory === 'perfume' || hoveredCategory === 'decant' ? (
+                  {hoveredCategory === 'hits' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                      <div className="space-y-3">
+                        <div className="text-xs font-semibold text-zinc-500">
+                          Тематические подборки
+                        </div>
+                        <div className="space-y-2 text-sm">
+                          <Link
+                            to="/collections?collection=winter"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block font-semibold text-zinc-950 hover:underline"
+                          >
+                            Хиты зимы
+                          </Link>
+                          <Link
+                            to="/collections?collection=evening"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            На вечер и свидание
+                          </Link>
+                          <Link
+                            to="/collections?collection=sillage"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            Шлейфовые комплиментарные хиты
+                          </Link>
+                          <Link
+                            to="/collections?collection=gourmand"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            Гурманские и десертные ноты
+                          </Link>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="text-xs font-semibold text-zinc-500">
+                          По сезону и поводу
+                        </div>
+                        <div className="space-y-2 text-sm">
+                          <Link
+                            to="/collections?collection=cozy"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            Уютный кашемир и пряности
+                          </Link>
+                          <Link
+                            to="/collections?collection=office"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            В офис и на учёбу
+                          </Link>
+                          <Link
+                            to="/collections?collection=summer"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            Летняя свежесть и цитрусы
+                          </Link>
+                          <Link
+                            to="/collections?collection=winter"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block font-semibold text-zinc-950 hover:underline pt-1"
+                          >
+                            Все подборки ароматов →
+                          </Link>
+                        </div>
+                      </div>
+                    </div>
+                  ) : hoveredCategory === 'perfume' || hoveredCategory === 'decant' ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                       <div className="space-y-3">
                         <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
@@ -844,32 +991,39 @@ export const Header: React.FC = () => {
                         </div>
                         <div className="space-y-2 text-sm">
                           <Link
-                            to="/catalog?q=ваниль"
+                            to="/collections?collection=winter"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block font-semibold text-zinc-950 hover:underline"
+                          >
+                            Хиты зимы
+                          </Link>
+                          <Link
+                            to="/collections?collection=evening"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            На вечер и свидание
+                          </Link>
+                          <Link
+                            to="/collections?collection=sillage"
+                            onClick={() => setNavDrawerTab(null)}
+                            className="block text-zinc-700 hover:text-black"
+                          >
+                            Шлейфовые хиты
+                          </Link>
+                          <Link
+                            to="/collections?collection=gourmand"
                             onClick={() => setNavDrawerTab(null)}
                             className="block text-zinc-700 hover:text-black"
                           >
                             Гурманские и ванильные ароматы
                           </Link>
                           <Link
-                            to="/catalog?q=свежий"
+                            to="/collections?collection=cozy"
                             onClick={() => setNavDrawerTab(null)}
                             className="block text-zinc-700 hover:text-black"
                           >
-                            Свежие цитрусовые и морские
-                          </Link>
-                          <Link
-                            to="/catalog?q=древесный"
-                            onClick={() => setNavDrawerTab(null)}
-                            className="block text-zinc-700 hover:text-black"
-                          >
-                            Древесные, кожаные и восточные
-                          </Link>
-                          <Link
-                            to="/catalog?filter=hits"
-                            onClick={() => setNavDrawerTab(null)}
-                            className="block text-zinc-700 hover:text-black"
-                          >
-                            Хиты продаж и бестселлеры
+                            Уютный кашемир и пряности
                           </Link>
                         </div>
                       </div>
@@ -969,7 +1123,7 @@ export const Header: React.FC = () => {
 
             {/* TAB CONTENT 2: БРЕНДЫ (Strictly pure brands only, no promo junk!) */}
             {navDrawerTab === 'brands' && (
-              <div className="flex-1 overflow-y-auto p-4 sm:p-8 max-w-7xl mx-auto w-full flex flex-col gap-6">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-8 max-w-7xl mx-auto w-full flex flex-col gap-6">
                 {/* Search Bar + Alphabet row */}
                 <div className="space-y-4 border-b border-zinc-100 pb-4">
                   {/* Brand Search input */}

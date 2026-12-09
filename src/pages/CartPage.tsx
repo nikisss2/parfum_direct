@@ -4,6 +4,13 @@ import { useShop } from '../context/ShopContext';
 import { validatePromocodeApi } from '../api/catalog';
 import { db } from '../services/db';
 import {
+  clearAppliedPromo,
+  computePromoDiscount,
+  readAppliedPromo,
+  saveAppliedPromo,
+  type AppliedPromoState,
+} from '../utils/promoStorage';
+import {
   ShoppingBag,
   Trash2,
   ArrowRight,
@@ -19,30 +26,20 @@ export const CartPage: React.FC = () => {
   const { cart, updateCartQuantity, removeFromCart, clearCart, cartTotalPrice } = useShop();
   const navigate = useNavigate();
 
-  const [promoCode, setPromoCode] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<AppliedPromoState | null>(() => readAppliedPromo());
+  const [promoCode, setPromoCode] = useState(() => readAppliedPromo()?.code || '');
   const [promoError, setPromoError] = useState('');
   const [isApplyingPromo, setIsApplyingPromo] = useState(false);
-  const [appliedPromo, setAppliedPromo] = useState<{
-    code: string;
-    type: 'fixed' | 'percent';
-    value: number;
-    discount: number;
-    minOrderAmount: number;
-    description: string | null;
-  } | null>(null);
 
-  const discountAmount = appliedPromo
-    ? (appliedPromo.type === 'percent'
-        ? Math.round(cartTotalPrice * (appliedPromo.value / 100))
-        : Math.min(appliedPromo.value, cartTotalPrice))
-    : 0;
+  const discountAmount = computePromoDiscount(appliedPromo, cartTotalPrice);
 
   const finalPrice = Math.max(0, cartTotalPrice - discountAmount);
 
   useEffect(() => {
     if (appliedPromo && appliedPromo.minOrderAmount > 0 && cartTotalPrice < appliedPromo.minOrderAmount) {
-      setPromoError(`Минимальная сумма для промокода ${appliedPromo.code}: ${appliedPromo.minOrderAmount.toLocaleString('ru-RU')} ₽`);
+      setPromoError(`Минимальная сумма для кода ${appliedPromo.code}: ${appliedPromo.minOrderAmount.toLocaleString('ru-RU')} ₽`);
       setAppliedPromo(null);
+      clearAppliedPromo();
     }
   }, [cartTotalPrice, appliedPromo]);
 
@@ -50,7 +47,7 @@ export const CartPage: React.FC = () => {
     e.preventDefault();
     const cleanCode = promoCode.trim().toUpperCase();
     if (!cleanCode) {
-      setPromoError('Введите промокод');
+      setPromoError('Введите промокод или ключ сертификата');
       return;
     }
     setPromoError('');
@@ -58,35 +55,49 @@ export const CartPage: React.FC = () => {
 
     try {
       const res = await validatePromocodeApi(cleanCode, cartTotalPrice);
-      if (res.valid && res.promocode) {
-        setAppliedPromo({
-          code: res.promocode.code,
-          type: res.promocode.type,
-          value: res.promocode.value,
-          discount: res.promocode.discount,
-          minOrderAmount: res.promocode.minOrderAmount,
-          description: res.promocode.description,
-        });
+      if (res.valid && (res.promocode || typeof res.value === 'number')) {
+        const type = res.type ?? res.promocode?.type ?? 'fixed';
+        const value = res.value ?? res.promocode?.value ?? 0;
+        const nextPromo: AppliedPromoState = {
+          code: res.promocode?.code || cleanCode,
+          type,
+          value,
+          discount: res.discountAmount ?? res.promocode?.discount ?? computePromoDiscount({ type, value }, cartTotalPrice),
+          minOrderAmount: res.promocode?.minOrderAmount ?? 0,
+          description: res.promocode?.description ?? null,
+          isCertificate: Boolean(res.isCertificate ?? res.promocode?.isCertificate),
+          label: res.label ?? res.promocode?.label,
+        };
+        setAppliedPromo(nextPromo);
+        setPromoCode(nextPromo.code);
+        saveAppliedPromo(nextPromo);
         setPromoError('');
       } else {
-        setPromoError(res.error || 'Неверный промокод');
+        setPromoError(res.error || 'Неверный промокод или ключ сертификата');
         setAppliedPromo(null);
+        clearAppliedPromo();
       }
     } catch {
       const localRes = await db.validatePromocode(cleanCode, cartTotalPrice);
       if (localRes.valid && localRes.promocode) {
-        setAppliedPromo({
+        const nextPromo: AppliedPromoState = {
           code: localRes.promocode.code,
           type: localRes.promocode.type,
           value: localRes.promocode.value,
           discount: localRes.promocode.discount,
           minOrderAmount: localRes.promocode.minOrderAmount,
           description: localRes.promocode.description,
-        });
+          isCertificate: Boolean(localRes.isCertificate ?? localRes.promocode.isCertificate),
+          label: localRes.label ?? localRes.promocode.label,
+        };
+        setAppliedPromo(nextPromo);
+        setPromoCode(nextPromo.code);
+        saveAppliedPromo(nextPromo);
         setPromoError('');
       } else {
-        setPromoError(localRes.error || 'Неверный промокод');
+        setPromoError(localRes.error || 'Неверный промокод или ключ сертификата');
         setAppliedPromo(null);
+        clearAppliedPromo();
       }
     } finally {
       setIsApplyingPromo(false);
@@ -95,6 +106,7 @@ export const CartPage: React.FC = () => {
 
   const removePromo = () => {
     setAppliedPromo(null);
+    clearAppliedPromo();
     setPromoCode('');
     setPromoError('');
   };
@@ -274,25 +286,25 @@ export const CartPage: React.FC = () => {
               Сумма заказа
             </h2>
 
-            {/* Promo Code Input */}
+            {/* Promo Code / Certificate Input */}
             <form onSubmit={applyPromo} className="space-y-2">
-              <label className="block text-[11px] font-normal uppercase tracking-[0.14em] text-zinc-500">
-                Промокод на скидку:
+              <label className="block text-xs font-medium text-zinc-600">
+                Промокод или ключ сертификата:
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Введите промокод"
+                  placeholder="MA-XXXX-XXXX или промокод"
                   value={promoCode}
                   onChange={e => setPromoCode(e.target.value)}
                   disabled={Boolean(appliedPromo)}
-                  className="flex-1 uppercase bg-white border border-zinc-200 text-xs text-zinc-900 px-4 py-2.5 rounded-full outline-none focus:border-black tracking-wider shadow-2xs font-light disabled:bg-zinc-50 disabled:text-zinc-400"
+                  className="flex-1 min-w-0 uppercase bg-white border border-zinc-200 text-base sm:text-xs text-zinc-900 px-4 py-2.5 rounded-full outline-none focus:border-black tracking-wider shadow-2xs font-light disabled:bg-zinc-50 disabled:text-zinc-400 placeholder:normal-case placeholder:tracking-normal"
                 />
                 {appliedPromo ? (
                   <button
                     type="button"
                     onClick={removePromo}
-                    className="py-2.5 px-4 text-xs font-normal text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-full border border-rose-200 transition-colors cursor-pointer"
+                    className="py-2.5 px-4 text-xs font-normal text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-full border border-rose-200 transition-colors cursor-pointer shrink-0"
                   >
                     Сбросить
                   </button>
@@ -300,21 +312,29 @@ export const CartPage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isApplyingPromo}
-                    className="pill-btn-black py-2.5 px-5 text-xs cursor-pointer disabled:opacity-50"
+                    className="pill-btn-black py-2.5 px-5 text-xs cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {isApplyingPromo ? 'Проверка...' : 'Применить'}
                   </button>
                 )}
               </div>
               {appliedPromo && (
-                <div className="text-xs text-emerald-600 flex items-center gap-1 font-normal tracking-wide">
-                  <Check className="w-3.5 h-3.5" />
+                <div className="text-xs text-emerald-700 flex items-start gap-1.5 font-normal">
+                  <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                   <span>
-                    Промокод <b>{appliedPromo.code}</b> применен:{' '}
-                    {appliedPromo.type === 'fixed'
-                      ? `скидка ${appliedPromo.value.toLocaleString('ru-RU')} ₽`
-                      : `скидка ${appliedPromo.value}%`}
-                    {appliedPromo.description ? ` (${appliedPromo.description})` : ''}
+                    {appliedPromo.isCertificate ? (
+                      <>
+                        Сертификат <b>{appliedPromo.code}</b> применён: −{discountAmount.toLocaleString('ru-RU')} ₽
+                      </>
+                    ) : (
+                      <>
+                        Промокод <b>{appliedPromo.code}</b> применён:{' '}
+                        {appliedPromo.type === 'fixed'
+                          ? `скидка ${appliedPromo.value.toLocaleString('ru-RU')} ₽`
+                          : `скидка ${appliedPromo.value}%`}
+                        {appliedPromo.description ? ` (${appliedPromo.description})` : ''}
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -335,10 +355,13 @@ export const CartPage: React.FC = () => {
               {discountAmount > 0 && (
                 <div className="flex justify-between text-emerald-600">
                   <span>
-                    Скидка по промокоду{' '}
-                    {appliedPromo?.type === 'percent'
-                      ? `(${appliedPromo.value}%)`
-                      : `(${appliedPromo?.value.toLocaleString('ru-RU')} ₽)`}:
+                    {appliedPromo?.isCertificate
+                      ? `Сертификат (${appliedPromo.code}):`
+                      : `Скидка по промокоду ${
+                          appliedPromo?.type === 'percent'
+                            ? `(${appliedPromo.value}%)`
+                            : `(${appliedPromo?.value.toLocaleString('ru-RU')} ₽)`
+                        }:`}
                   </span>
                   <span className="tabular-nums font-normal">−{discountAmount.toLocaleString('ru-RU')} ₽</span>
                 </div>
@@ -364,7 +387,15 @@ export const CartPage: React.FC = () => {
             {/* Checkout Action */}
             <div className="pt-2 space-y-3">
               <button
-                onClick={() => navigate('/checkout', { state: { discountAmount, promoCode: appliedPromo?.code } })}
+                onClick={() =>
+                  navigate('/checkout', {
+                    state: {
+                      discountAmount,
+                      promoCode: appliedPromo?.code,
+                      appliedPromo,
+                    },
+                  })
+                }
                 className="pill-btn-black w-full py-3.5 rounded-full text-xs uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer shadow-md"
               >
                 <span>Перейти к оформлению</span>

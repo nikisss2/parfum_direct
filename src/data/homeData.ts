@@ -20,7 +20,7 @@ export const HERO_SLIDES: readonly HeroSlide[] = [
     title: 'Хиты зимы',
     subtitle: 'Тёплые и стойкие ароматы, которые выбирают чаще всего',
     ctaLabel: 'Выбрать аромат',
-    ctaTo: '/catalog?filter=hits',
+    ctaTo: '/collections?collection=winter',
     theme: 'dark',
     bgColor: '#220317',
     mobileBgColor: '#1d0311',

@@ -12,6 +12,8 @@ import {
   getBudgetHits,
   getArabicAnalogs,
   getProductRecommendations,
+  getCollectionsSummary,
+  queryCollection,
   toListItem,
   queryProducts,
   reloadCatalog,
@@ -68,6 +70,10 @@ import {
   deletePromocode,
   validateAndCalculatePromocode,
   incrementPromocodeUsage,
+  getAllGiftCertificates,
+  createGiftCertificate,
+  toggleGiftCertificate,
+  deleteGiftCertificate,
 } from './db.js';
 import { syncOrderToSpreadsheets, triggerExcelUpdate, GOOGLE_SHEET_URL } from './sheetsSync.js';
 
@@ -116,7 +122,7 @@ app.use((req, res, next) => {
   if (origin && (allowedOrigins.includes(origin) || origin.endsWith('.maison-arome.ru') || origin.endsWith('.maisonarome.ru'))) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Auth-Token, X-Admin-Token');
   }
   if (req.method === 'OPTIONS') {
@@ -255,6 +261,13 @@ export const trackLimiter = createRateLimiter({
   message: 'Слишком много запросов отслеживания. В целях безопасности подождите 1 минуту.',
 });
 
+export const promoValidateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+  keyPrefix: 'promo',
+  message: 'Слишком много попыток проверки промокода. Подождите 1 минуту.',
+});
+
 app.use('/api', globalApiLimiter);
 
 // Constant-time string comparison to prevent timing attacks
@@ -341,6 +354,7 @@ app.get('/api/products', (req, res) => {
     page: Number(req.query.page) || 1,
     limit: Number(req.query.limit) || 24,
     q: req.query.q ? String(req.query.q) : undefined,
+    collection: req.query.collection ? String(req.query.collection) : undefined,
     kind: (req.query.kind as ProductKind) || 'all',
     category: req.query.category ? String(req.query.category) : undefined,
     gender: req.query.gender ? (String(req.query.gender) as 'all' | 'female' | 'male' | 'unisex') : 'all',
@@ -354,6 +368,52 @@ app.get('/api/products', (req, res) => {
     isAnalog: req.query.isAnalog === '1' || req.query.isAnalog === 'true',
   });
   res.json(result);
+});
+
+app.get('/api/collections', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+  const collections = getCollectionsSummary();
+  res.json({ ok: true, collections });
+});
+
+app.get('/api/collections/:slug', (req, res) => {
+  const brandsParam = req.query.brands || req.query.brand;
+  const brands = brandsParam
+    ? String(brandsParam)
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+    : undefined;
+
+  const notes = req.query.notes
+    ? String(req.query.notes)
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+    : undefined;
+
+  const result = queryCollection(req.params.slug, {
+    page: Number(req.query.page) || 1,
+    limit: Number(req.query.limit) || 24,
+    q: req.query.q ? String(req.query.q) : undefined,
+    category: req.query.category ? String(req.query.category) : undefined,
+    gender: req.query.gender ? (String(req.query.gender) as 'all' | 'female' | 'male' | 'unisex') : 'all',
+    brands,
+    notes,
+    maxPrice: req.query.maxPrice ? Number(req.query.maxPrice) : undefined,
+    sort: (req.query.sort as 'popular') || 'popular',
+    isHit: req.query.isHit === '1' || req.query.isHit === 'true',
+    isNew: req.query.isNew === '1' || req.query.isNew === 'true',
+    isSale: req.query.isSale === '1' || req.query.isSale === 'true',
+    isAnalog: req.query.isAnalog === '1' || req.query.isAnalog === 'true',
+  });
+
+  if (!result) {
+    res.status(404).json({ ok: false, error: 'Подборка не найдена' });
+    return;
+  }
+
+  res.json({ ok: true, ...result });
 });
 
 app.get('/api/products/budget-hits', (_req, res) => {
@@ -1130,6 +1190,7 @@ app.post('/api/admin/orders', authAdmin, async (req, res) => {
     }
     const created = createOrderInDb({
       ...orderData,
+      isAdminOrder: true,
       confirmationChannel: normalizeConfirmationChannel(orderData.confirmationChannel),
     });
     syncOrderToSpreadsheets(created).catch(() => {});
@@ -1143,22 +1204,102 @@ app.post('/api/admin/orders', authAdmin, async (req, res) => {
 // ПРОМОКОДЫ: ВАЛИДАЦИЯ, ПРИМЕНЕНИЕ И УПРАВЛЕНИЕ В АДМИНКЕ
 // ============================================================================
 
-// Публичная валидация промокода (в корзине и чекауте)
-app.post('/api/promocodes/validate', (req, res) => {
+// Публичная валидация промокода и подарочного сертификата (в корзине и чекауте)
+app.post('/api/promocodes/validate', promoValidateLimiter, (req, res) => {
   try {
     const { code, cartTotal } = req.body || {};
     if (!code || typeof code !== 'string') {
-      res.status(400).json({ ok: false, valid: false, error: 'Укажите промокод' });
+      res.status(400).json({ ok: false, valid: false, error: 'Укажите промокод или код сертификата' });
       return;
     }
     const result = validateAndCalculatePromocode(code, Number(cartTotal) || 0);
-    if (!result.valid) {
+    if (!result.valid || !result.promocode) {
       res.status(200).json({ ok: false, valid: false, error: result.error });
       return;
     }
-    res.json({ ok: true, valid: true, promocode: result.promocode });
+    const p = result.promocode;
+    res.json({
+      ok: true,
+      valid: true,
+      type: p.type,
+      value: p.value,
+      discountAmount: p.discount,
+      isCertificate: p.isCertificate,
+      label: p.label,
+      promocode: p,
+    });
   } catch (err: any) {
     res.status(400).json({ ok: false, valid: false, error: err.message || 'Ошибка проверки промокода' });
+  }
+});
+
+// ============================================================================
+// ПОДАРОЧНЫЕ СЕРТИФИКАТЫ (ТОЛЬКО АДМИНИСТРАТОР)
+// ============================================================================
+
+app.get('/api/admin/certificates', authAdmin, (_req, res) => {
+  try {
+    const certificates = getAllGiftCertificates();
+    res.json({ ok: true, certificates });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err.message || 'Ошибка получения сертификатов' });
+  }
+});
+
+app.post('/api/admin/certificates', authAdmin, (req, res) => {
+  try {
+    const { amount, recipientName, note, expiresAt, customCode, maxUses } = req.body || {};
+    const numAmount = Number(amount);
+    if (!Number.isFinite(numAmount) || !Number.isInteger(numAmount) || numAmount < 100) {
+      res.status(400).json({ ok: false, error: 'Укажите целую сумму сертификата от 100 ₽' });
+      return;
+    }
+
+    const adminUser = (req as any).user as { email?: string; id?: string } | undefined;
+    const createdBy = adminUser?.email || adminUser?.id || 'admin';
+
+    const certificate = createGiftCertificate({
+      amount: numAmount,
+      recipientName: typeof recipientName === 'string' ? recipientName : '',
+      note: typeof note === 'string' ? note : '',
+      expiresAt: expiresAt ?? null,
+      customCode: typeof customCode === 'string' ? customCode : null,
+      maxUses: maxUses !== undefined ? Number(maxUses) : 1,
+      createdBy,
+    });
+
+    res.status(201).json({ ok: true, certificate });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err.message || 'Ошибка создания сертификата' });
+  }
+});
+
+const handleToggleCertificate = (req: express.Request, res: express.Response) => {
+  try {
+    const { id } = req.params;
+    const isActive =
+      req.body && typeof req.body.isActive === 'boolean' ? req.body.isActive : undefined;
+    const certificate = toggleGiftCertificate(id, isActive);
+    res.json({ ok: true, certificate });
+  } catch (err: any) {
+    const status = err.message === 'Сертификат не найден' ? 404 : 400;
+    res.status(status).json({ ok: false, error: err.message || 'Ошибка обновления сертификата' });
+  }
+};
+
+app.patch('/api/admin/certificates/:id/toggle', authAdmin, handleToggleCertificate);
+app.put('/api/admin/certificates/:id/toggle', authAdmin, handleToggleCertificate);
+
+app.delete('/api/admin/certificates/:id', authAdmin, (req, res) => {
+  try {
+    const deleted = deleteGiftCertificate(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ ok: false, error: 'Сертификат не найден' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err.message || 'Ошибка удаления сертификата' });
   }
 });
 

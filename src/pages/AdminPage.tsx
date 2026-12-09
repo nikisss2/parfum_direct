@@ -40,6 +40,7 @@ import {
 } from '../types';
 import { ChannelIcon } from '../components/ChannelIcon';
 import { AdminUserOrdersModal } from '../components/AdminUserOrdersModal';
+import { CertificatesManager } from '../components/CertificatesManager';
 import {
   formatOrderDateTime,
   mergeAndSortOrders,
@@ -102,7 +103,8 @@ export const AdminPage: React.FC = () => {
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'users' | 'promocodes' | 'edit' | 'create'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'users' | 'promocodes' | 'certificates' | 'edit' | 'create'>('orders');
+  const [certificatesCount, setCertificatesCount] = useState<number | null>(null);
 
   // Promocodes Management state
   const [adminPromocodes, setAdminPromocodes] = useState<PromoCode[]>([]);
@@ -1222,6 +1224,19 @@ export const AdminPage: React.FC = () => {
         >
           <Tag className="w-4 h-4" />
           <span>Промокоды ({adminPromocodes.length})</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('certificates')}
+          className={`pb-3 px-4 flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+            activeTab === 'certificates'
+              ? 'border-black text-black'
+              : 'border-transparent text-zinc-500 hover:text-black'
+          }`}
+        >
+          <Gift className="w-4 h-4" />
+          <span>
+            Сертификаты{certificatesCount !== null ? ` (${certificatesCount})` : ''}
+          </span>
         </button>
         <button
           onClick={() => setActiveTab('edit')}
@@ -2818,6 +2833,10 @@ export const AdminPage: React.FC = () => {
             })()}
           </div>
         </div>
+      )}
+
+      {activeTab === 'certificates' && (
+        <CertificatesManager adminToken={token} onCountChange={setCertificatesCount} />
       )}
 
       {/* Tab 2: Edit Existing Product */}

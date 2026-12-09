@@ -5,6 +5,7 @@ import { useShop } from '../context/ShopContext';
 import { fetchProductsByIds, fetchUserOrdersApi } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { ChannelIcon } from '../components/ChannelIcon';
+import { CertificatesManager } from '../components/CertificatesManager';
 import {
   buildOrderConfirmationMessage,
   formatOrderDateTime,
@@ -31,13 +32,16 @@ import {
   LayoutDashboard,
   Settings,
   ShieldCheck,
+  Gift,
   X
 } from 'lucide-react';
 
+type AccountTab = 'orders' | 'wishlist' | 'addresses' | 'profile' | 'loyalty' | 'certificates';
+
 export const AccountPage: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const initialTab = searchParams.get('tab') as 'orders' | 'wishlist' | 'addresses' | 'profile' | 'loyalty' | null;
+  const initialTab = searchParams.get('tab') as AccountTab | null;
 
   const {
     user,
@@ -54,9 +58,24 @@ export const AccountPage: React.FC = () => {
     showToast,
   } = useShop();
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'wishlist' | 'addresses' | 'profile' | 'loyalty'>(
+  const [activeTab, setActiveTab] = useState<AccountTab>(
     initialTab || 'orders'
   );
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab') as AccountTab | null;
+    if (tabParam && tabParam !== activeTab) {
+      if (tabParam === 'certificates' && user?.role !== 'admin') return;
+      setActiveTab(tabParam);
+    }
+  }, [searchParams, user?.role]);
+
+  const handleSelectTab = (tab: AccountTab) => {
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tab);
+    setSearchParams(next, { replace: true });
+  };
   const [serverOrders, setServerOrders] = useState<Order[]>([]);
   const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
 
@@ -537,6 +556,18 @@ export const AccountPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           {user.role === 'admin' && (
             <>
+              <button
+                type="button"
+                onClick={() => handleSelectTab('certificates')}
+                className={`py-2 px-4 text-xs flex items-center gap-1.5 rounded-full cursor-pointer transition-colors ${
+                  activeTab === 'certificates'
+                    ? 'bg-black text-white font-normal'
+                    : 'pill-btn-outline'
+                }`}
+              >
+                <Gift className="w-3.5 h-3.5" />
+                <span>Сертификаты</span>
+              </button>
               <Link
                 to="/admin/crm"
                 className="pill-btn-outline py-2 px-4 text-xs flex items-center gap-1.5"
@@ -567,8 +598,8 @@ export const AccountPage: React.FC = () => {
       {/* Tabs (Quiet Luxury Pills) */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         <button
-          onClick={() => setActiveTab('orders')}
-          className={`px-5 py-2.5 rounded-full text-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          onClick={() => handleSelectTab('orders')}
+          className={`px-5 py-2.5 rounded-full text-xs transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
             activeTab === 'orders'
               ? 'bg-black text-white font-normal shadow-xs'
               : 'pill-btn-outline py-2 px-4 font-light text-zinc-600'
@@ -579,8 +610,8 @@ export const AccountPage: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('addresses')}
-          className={`px-5 py-2.5 rounded-full text-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          onClick={() => handleSelectTab('addresses')}
+          className={`px-5 py-2.5 rounded-full text-xs transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
             activeTab === 'addresses'
               ? 'bg-black text-white font-normal shadow-xs'
               : 'pill-btn-outline py-2 px-4 font-light text-zinc-600'
@@ -591,8 +622,8 @@ export const AccountPage: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('wishlist')}
-          className={`px-5 py-2.5 rounded-full text-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          onClick={() => handleSelectTab('wishlist')}
+          className={`px-5 py-2.5 rounded-full text-xs transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
             activeTab === 'wishlist'
               ? 'bg-black text-white font-normal shadow-xs'
               : 'pill-btn-outline py-2 px-4 font-light text-zinc-600'
@@ -603,8 +634,8 @@ export const AccountPage: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('profile')}
-          className={`px-5 py-2.5 rounded-full text-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          onClick={() => handleSelectTab('profile')}
+          className={`px-5 py-2.5 rounded-full text-xs transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
             activeTab === 'profile'
               ? 'bg-black text-white font-normal shadow-xs'
               : 'pill-btn-outline py-2 px-4 font-light text-zinc-600'
@@ -615,8 +646,8 @@ export const AccountPage: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('loyalty')}
-          className={`px-5 py-2.5 rounded-full text-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          onClick={() => handleSelectTab('loyalty')}
+          className={`px-5 py-2.5 rounded-full text-xs transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
             activeTab === 'loyalty'
               ? 'bg-black text-white font-normal shadow-xs'
               : 'pill-btn-outline py-2 px-4 font-light text-zinc-600'
@@ -625,6 +656,20 @@ export const AccountPage: React.FC = () => {
           <CreditCard className="w-3.5 h-3.5" />
           <span>Бонусная карта ({Number(bonusCard?.balance ?? 500).toLocaleString('ru-RU')} ₽)</span>
         </button>
+
+        {user.role === 'admin' && (
+          <button
+            onClick={() => handleSelectTab('certificates')}
+            className={`px-5 py-2.5 rounded-full text-xs transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+              activeTab === 'certificates'
+                ? 'bg-black text-white font-normal shadow-xs'
+                : 'pill-btn-outline py-2 px-4 font-light text-zinc-600'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span>Сертификаты</span>
+          </button>
+        )}
       </div>
 
       {/* TAB CONTENT */}
@@ -1361,6 +1406,11 @@ export const AccountPage: React.FC = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {/* 6. ADMIN GIFT CERTIFICATES TAB */}
+        {activeTab === 'certificates' && user.role === 'admin' && (
+          <CertificatesManager />
         )}
       </div>
     </div>

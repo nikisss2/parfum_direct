@@ -185,6 +185,11 @@ export interface PromoCodeValidationResult {
   ok: boolean;
   valid: boolean;
   error?: string;
+  type?: PromoCodeType;
+  value?: number;
+  discountAmount?: number;
+  isCertificate?: boolean;
+  label?: string;
   promocode?: {
     id: string;
     code: string;
@@ -194,5 +199,7 @@ export interface PromoCodeValidationResult {
     finalTotal: number;
     minOrderAmount: number;
     description: string | null;
+    isCertificate?: boolean;
+    label?: string;
   };
 }

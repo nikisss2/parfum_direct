@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
-import { fetchBrands, fetchMeta, fetchProducts, fetchPopularNotes, listItemToPerfume } from '../api/catalog';
+import { fetchBrands, fetchCollections, fetchMeta, fetchProducts, fetchPopularNotes, listItemToPerfume, type CollectionSummary } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { SEO } from '../components/SEO';
 import { Perfume, ProductKind, PRODUCT_KIND_OPTIONS } from '../types';
@@ -60,6 +60,7 @@ export const CatalogPage: React.FC = () => {
 
   const initialKind = (searchParams.get('kind') as ProductKind | 'all' | null) || 'all';
   const initialCategory = searchParams.get('category') || searchParams.get('type') || 'all';
+  const initialCollection = (searchParams.get('collection') || '').trim().toLowerCase();
   const initialQuery = searchParams.get('q') || '';
   const initialBrandsParam = searchParams.get('brands') || searchParams.get('brand');
   const initialBrands = initialBrandsParam
@@ -81,6 +82,8 @@ export const CatalogPage: React.FC = () => {
 
   const [selectedKind, setSelectedKind] = useState<ProductKind | 'all'>(initialKind);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
+  const [selectedCollection, setSelectedCollection] = useState<string>(initialCollection);
+  const [collectionsList, setCollectionsList] = useState<CollectionSummary[]>([]);
   const [selectedBrands, setSelectedBrands] = useState<string[]>(initialBrands);
   const [selectedNotes, setSelectedNotes] = useState<string[]>(initialNotes);
   const [popularNotes, setPopularNotes] = useState<{ note: string; count: number }[]>([]);
@@ -145,12 +148,21 @@ export const CatalogPage: React.FC = () => {
     fetchPopularNotes({ limit: 80 })
       .then(res => setPopularNotes(res))
       .catch(() => {});
+
+    fetchCollections()
+      .then(res => {
+        if (res.ok && Array.isArray(res.collections)) {
+          setCollectionsList(res.collections);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Synchronize from searchParams when URL changes externally (including Back/Forward)
   useEffect(() => {
     const kindParam = (searchParams.get('kind') as ProductKind | 'all' | null) || 'all';
     const catParam = searchParams.get('category') || searchParams.get('type') || 'all';
+    const collectionParam = (searchParams.get('collection') || '').trim().toLowerCase();
     const qParam = searchParams.get('q') || '';
     const isSale = searchParams.get('filter') === 'sale' || searchParams.get('filter') === 'discounts';
     const isAnalogs = searchParams.get('filter') === 'analogs';
@@ -173,6 +185,7 @@ export const CatalogPage: React.FC = () => {
 
     setSelectedKind(prev => (prev !== kindParam ? kindParam : prev));
     setSelectedCategory(prev => (prev !== catParam ? catParam : prev));
+    setSelectedCollection(prev => (prev !== collectionParam ? collectionParam : prev));
     setCatalogSearch(prev => (prev !== qParam ? qParam : prev));
     setOnlySale(prev => (prev !== isSale ? isSale : prev));
     setOnlyAnalogs(prev => (prev !== isAnalogs ? isAnalogs : prev));
@@ -197,6 +210,7 @@ export const CatalogPage: React.FC = () => {
   const syncToUrl = useCallback((updates: {
     kind?: ProductKind | 'all';
     category?: string;
+    collection?: string;
     brands?: string[];
     notes?: string[];
     onlySale?: boolean;
@@ -209,6 +223,7 @@ export const CatalogPage: React.FC = () => {
   }, opts?: { replace?: boolean }) => {
     const nextKind = updates.kind !== undefined ? updates.kind : selectedKind;
     const nextCat = updates.category !== undefined ? updates.category : selectedCategory;
+    const nextCollection = updates.collection !== undefined ? updates.collection : selectedCollection;
     const nextBrands = updates.brands !== undefined ? updates.brands : selectedBrands;
     const nextNotes = updates.notes !== undefined ? updates.notes : selectedNotes;
     const nextSale = updates.onlySale !== undefined ? updates.onlySale : onlySale;
@@ -223,6 +238,7 @@ export const CatalogPage: React.FC = () => {
     if (nextSearch.trim()) sp.set('q', nextSearch.trim());
     if (nextKind && nextKind !== 'all') sp.set('kind', nextKind);
     if (nextCat && nextCat !== 'all') sp.set('category', nextCat);
+    if (nextCollection) sp.set('collection', nextCollection);
     if (nextBrands.length) sp.set('brands', nextBrands.join(','));
     if (nextNotes.length) sp.set('notes', nextNotes.join(','));
     if (nextAnalogs) sp.set('filter', 'analogs');
@@ -234,7 +250,7 @@ export const CatalogPage: React.FC = () => {
     if (nextPage > 1) sp.set('page', String(nextPage));
 
     setSearchParams(sp, { replace: opts?.replace ?? true });
-  }, [selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, priceRange, priceMax, sortBy, catalogSearch, page, setSearchParams]);
+  }, [selectedKind, selectedCategory, selectedCollection, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, priceRange, priceMax, sortBy, catalogSearch, page, setSearchParams]);
 
   // Debounce user-initiated price slider changes only
   useEffect(() => {
@@ -280,6 +296,7 @@ export const CatalogPage: React.FC = () => {
       q: hasSearch ? catalogSearch.trim() : undefined,
       kind: hasSearch ? 'all' : selectedKind,
       category: hasSearch ? undefined : (selectedCategory !== 'all' ? selectedCategory : undefined),
+      collection: selectedCollection || undefined,
       brands: selectedBrands.length ? selectedBrands : undefined,
       notes: selectedNotes.length ? selectedNotes : undefined,
       maxPrice: effectiveMaxPrice,
@@ -307,7 +324,7 @@ export const CatalogPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [page, selectedKind, selectedCategory, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, effectiveMaxPrice, catalogSearch, sortBy]);
+  }, [page, selectedKind, selectedCategory, selectedCollection, selectedBrands, selectedNotes, onlySale, onlyAnalogs, onlyHits, effectiveMaxPrice, catalogSearch, sortBy]);
 
   // Restore saved catalog scroll position after target page products finish loading
   useEffect(() => {
@@ -396,6 +413,7 @@ export const CatalogPage: React.FC = () => {
     clearLastCatalogScroll();
     setSelectedKind('all');
     setSelectedCategory('all');
+    setSelectedCollection('');
     setSelectedBrands([]);
     setSelectedNotes([]);
     setOnlySale(false);
@@ -429,6 +447,7 @@ export const CatalogPage: React.FC = () => {
   const activeFiltersCount =
     (selectedKind !== 'all' ? 1 : 0) +
     (selectedCategory !== 'all' ? 1 : 0) +
+    (selectedCollection ? 1 : 0) +
     selectedBrands.length +
     selectedNotes.length +
     (onlySale ? 1 : 0) +
@@ -678,7 +697,20 @@ export const CatalogPage: React.FC = () => {
     </div>
   );
 
-  const catalogTitle = selectedBrands.length === 1
+  const activeCollectionMeta = useMemo(() => {
+    if (!selectedCollection) return null;
+    return collectionsList.find(c => c.slug === selectedCollection || c.id === selectedCollection) || null;
+  }, [collectionsList, selectedCollection]);
+
+  const handleClearCollection = () => {
+    setSelectedCollection('');
+    setPage(1);
+    syncToUrl({ collection: '', page: 1 });
+  };
+
+  const catalogTitle = activeCollectionMeta
+    ? `${activeCollectionMeta.title} | Каталог Maison Arôme`
+    : selectedBrands.length === 1
     ? `Парфюмерия ${selectedBrands[0]} — оригиналы и распивы | Maison Arôme`
     : catalogSearch
     ? `Поиск: ${catalogSearch} | Maison Arôme`
@@ -731,11 +763,34 @@ export const CatalogPage: React.FC = () => {
             Maison Arôme Collection
           </span>
           <h1 className="text-2xl sm:text-4xl font-light text-zinc-950 mt-0.5 tracking-tight">
-            {onlyAnalogs ? 'Арабские аналоги люксовых парфюмов' : onlyHits ? 'Бестселлеры бутика' : 'Каталог ароматов'}
+            {activeCollectionMeta
+              ? activeCollectionMeta.title
+              : selectedCollection
+              ? `Подборка: ${selectedCollection}`
+              : onlyAnalogs
+              ? 'Арабские аналоги люксовых парфюмов'
+              : onlyHits
+              ? 'Бестселлеры бутика'
+              : 'Каталог ароматов'}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-500 mt-1 font-light text-delicate">
             Оригинальные флаконы и распивы · найдено {total.toLocaleString('ru-RU')}
           </p>
+          {selectedCollection && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black text-white text-xs font-medium">
+                <span>Подборка: {activeCollectionMeta?.title || selectedCollection}</span>
+                <button
+                  type="button"
+                  onClick={handleClearCollection}
+                  aria-label="Сбросить фильтр подборки"
+                  className="p-0.5 rounded-full hover:bg-white/20 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2.5">

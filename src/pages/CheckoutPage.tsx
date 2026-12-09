@@ -3,6 +3,15 @@ import { safeGetItem, safeSetItem } from '../utils/storage';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useShop } from '../context/ShopContext';
+import { validatePromocodeApi } from '../api/catalog';
+import { db } from '../services/db';
+import {
+  clearAppliedPromo,
+  computePromoDiscount,
+  readAppliedPromo,
+  saveAppliedPromo,
+  type AppliedPromoState,
+} from '../utils/promoStorage';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -12,6 +21,8 @@ import {
   Building,
   Camera,
   Coins,
+  Tag,
+  X,
 } from 'lucide-react';
 import {
   ConfirmationChannel,
@@ -159,8 +170,110 @@ export const CheckoutPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const discountAmount = (location.state as any)?.discountAmount || 0;
-  const appliedPromoCode = (location.state as any)?.promoCode || '';
+  const [appliedPromo, setAppliedPromo] = useState<AppliedPromoState | null>(() => {
+    const state = location.state as {
+      appliedPromo?: AppliedPromoState | null;
+      discountAmount?: number;
+      promoCode?: string;
+    } | null;
+    if (state?.appliedPromo?.code) {
+      saveAppliedPromo(state.appliedPromo);
+      return state.appliedPromo;
+    }
+    const stored = readAppliedPromo();
+    if (stored) return stored;
+    if (state?.promoCode && state.discountAmount && state.discountAmount > 0) {
+      const clean = state.promoCode.trim().toUpperCase();
+      const restored: AppliedPromoState = {
+        code: clean,
+        type: 'fixed',
+        value: state.discountAmount,
+        discount: state.discountAmount,
+        minOrderAmount: 0,
+        description: null,
+        isCertificate: clean.startsWith('MA-'),
+      };
+      saveAppliedPromo(restored);
+      return restored;
+    }
+    return null;
+  });
+  const [promoInput, setPromoInput] = useState(() => appliedPromo?.code || '');
+  const [promoError, setPromoError] = useState('');
+  const [isApplyingPromo, setIsApplyingPromo] = useState(false);
+
+  const discountAmount = computePromoDiscount(appliedPromo, cartTotalPrice);
+  const appliedPromoCode = appliedPromo?.code || '';
+
+  useEffect(() => {
+    if (appliedPromo && appliedPromo.minOrderAmount > 0 && cartTotalPrice < appliedPromo.minOrderAmount) {
+      setPromoError(`Минимальная сумма для кода ${appliedPromo.code}: ${appliedPromo.minOrderAmount.toLocaleString('ru-RU')} ₽`);
+      setAppliedPromo(null);
+      clearAppliedPromo();
+    }
+  }, [cartTotalPrice, appliedPromo]);
+
+  const handleApplyPromo = async () => {
+    const cleanCode = promoInput.trim().toUpperCase();
+    if (!cleanCode) {
+      setPromoError('Введите промокод или ключ сертификата');
+      return;
+    }
+    setPromoError('');
+    setIsApplyingPromo(true);
+    try {
+      const res = await validatePromocodeApi(cleanCode, cartTotalPrice);
+      if (res.valid && (res.promocode || typeof res.value === 'number')) {
+        const type = res.type ?? res.promocode?.type ?? 'fixed';
+        const value = res.value ?? res.promocode?.value ?? 0;
+        const nextPromo: AppliedPromoState = {
+          code: res.promocode?.code || cleanCode,
+          type,
+          value,
+          discount: res.discountAmount ?? res.promocode?.discount ?? computePromoDiscount({ type, value }, cartTotalPrice),
+          minOrderAmount: res.promocode?.minOrderAmount ?? 0,
+          description: res.promocode?.description ?? null,
+          isCertificate: Boolean(res.isCertificate ?? res.promocode?.isCertificate),
+          label: res.label ?? res.promocode?.label,
+        };
+        setAppliedPromo(nextPromo);
+        setPromoInput(nextPromo.code);
+        saveAppliedPromo(nextPromo);
+        setPromoError('');
+      } else {
+        setPromoError(res.error || 'Неверный промокод или ключ сертификата');
+      }
+    } catch {
+      const localRes = await db.validatePromocode(cleanCode, cartTotalPrice);
+      if (localRes.valid && localRes.promocode) {
+        const nextPromo: AppliedPromoState = {
+          code: localRes.promocode.code,
+          type: localRes.promocode.type,
+          value: localRes.promocode.value,
+          discount: localRes.promocode.discount,
+          minOrderAmount: localRes.promocode.minOrderAmount,
+          description: localRes.promocode.description,
+          isCertificate: Boolean(localRes.isCertificate ?? localRes.promocode.isCertificate),
+          label: localRes.label ?? localRes.promocode.label,
+        };
+        setAppliedPromo(nextPromo);
+        setPromoInput(nextPromo.code);
+        saveAppliedPromo(nextPromo);
+        setPromoError('');
+      } else {
+        setPromoError(localRes.error || 'Неверный промокод или ключ сертификата');
+      }
+    } finally {
+      setIsApplyingPromo(false);
+    }
+  };
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null);
+    setPromoInput('');
+    setPromoError('');
+    clearAppliedPromo();
+  };
 
   // Form states
   const [confirmationChannel, setConfirmationChannel] = useState<ConfirmationChannel>('telegram');
@@ -438,6 +551,8 @@ export const CheckoutPage: React.FC = () => {
         comment: comment.trim(),
       },
     });
+
+    clearAppliedPromo();
 
     if (appliedBonusPoints > 0 && user?.id) {
       const token = safeGetItem('maison_auth_token') || '';
@@ -1017,6 +1132,69 @@ export const CheckoutPage: React.FC = () => {
               ))}
             </div>
 
+            {/* Promo Code or Gift Certificate */}
+            <div className="p-4 rounded-[20px] bg-white border border-zinc-200/80 space-y-2.5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-zinc-900 shrink-0" />
+                  <span className="text-xs font-medium text-zinc-900">Промокод или сертификат</span>
+                </div>
+                {appliedPromo && (
+                  <button
+                    type="button"
+                    onClick={handleRemovePromo}
+                    className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Снять</span>
+                  </button>
+                )}
+              </div>
+
+              {appliedPromo ? (
+                <div className="text-xs text-emerald-700 flex items-start gap-1.5">
+                  <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    {appliedPromo.isCertificate ? (
+                      <>
+                        Сертификат <b>{appliedPromo.code}</b> применён: −{discountAmount.toLocaleString('ru-RU')} ₽
+                      </>
+                    ) : (
+                      <>
+                        Промокод <b>{appliedPromo.code}</b> применён: −{discountAmount.toLocaleString('ru-RU')} ₽
+                      </>
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="MA-XXXX-XXXX"
+                    value={promoInput}
+                    onChange={e => setPromoInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleApplyPromo();
+                      }
+                    }}
+                    className="flex-1 min-w-0 uppercase bg-zinc-50 border border-zinc-200 rounded-full px-3.5 py-2 text-base sm:text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-colors placeholder:normal-case placeholder:text-zinc-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={isApplyingPromo}
+                    onClick={() => void handleApplyPromo()}
+                    className="pill-btn-black py-2 px-4 text-xs shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {isApplyingPromo ? '...' : 'Применить'}
+                  </button>
+                </div>
+              )}
+
+              {promoError && <div className="text-xs text-rose-600">{promoError}</div>}
+            </div>
+
             {/* Loyalty bonus redemption */}
             {user ? (
               <div className="p-4 rounded-[20px] bg-white border border-zinc-200/80 space-y-2 shadow-2xs">
@@ -1059,7 +1237,13 @@ export const CheckoutPage: React.FC = () => {
 
               {discountAmount > 0 && (
                 <div className="flex justify-between text-zinc-900 font-medium">
-                  <span>Скидка</span>
+                  <span>
+                    {appliedPromo?.isCertificate
+                      ? `Сертификат (${appliedPromo.code})`
+                      : appliedPromoCode
+                      ? `Скидка (${appliedPromoCode})`
+                      : 'Скидка'}
+                  </span>
                   <span className="tabular-nums text-emerald-700">−{discountAmount.toLocaleString('ru-RU')} ₽</span>
                 </div>
               )}
