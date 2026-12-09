@@ -1137,7 +1137,7 @@ export const CheckoutPage: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Tag className="w-4 h-4 text-zinc-900 shrink-0" />
-                  <span className="text-xs font-medium text-zinc-900">Промокод или сертификат</span>
+                  <span className="text-xs font-medium text-zinc-900">Промокод или ключ сертификата</span>
                 </div>
                 {appliedPromo && (
                   <button
@@ -1167,7 +1167,7 @@ export const CheckoutPage: React.FC = () => {
                   </span>
                 </div>
               ) : (
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2">
                   <input
                     type="text"
                     placeholder="MA-XXXX-XXXX"
@@ -1179,13 +1179,13 @@ export const CheckoutPage: React.FC = () => {
                         void handleApplyPromo();
                       }
                     }}
-                    className="flex-1 min-w-0 uppercase bg-zinc-50 border border-zinc-200 rounded-full px-3.5 py-2 text-base sm:text-xs text-zinc-900 outline-none focus:border-black focus:bg-white transition-colors placeholder:normal-case placeholder:text-zinc-400"
+                    className="w-full uppercase bg-zinc-50 border border-zinc-200 rounded-full px-4 py-2.5 text-base sm:text-sm font-mono tracking-wider text-zinc-900 outline-none focus:border-black focus:bg-white transition-colors placeholder:text-zinc-400"
                   />
                   <button
                     type="button"
                     disabled={isApplyingPromo}
                     onClick={() => void handleApplyPromo()}
-                    className="pill-btn-black py-2 px-4 text-xs shrink-0 cursor-pointer disabled:opacity-50"
+                    className="pill-btn-black w-full py-2.5 px-4 text-xs text-center flex items-center justify-center cursor-pointer disabled:opacity-50 active:scale-[0.98]"
                   >
                     {isApplyingPromo ? '...' : 'Применить'}
                   </button>
